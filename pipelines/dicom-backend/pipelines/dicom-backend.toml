@@ -29,7 +29,6 @@ aet = "ORTHANC"
 host = "localhost"
 port = 4242
 local_aet = "HARMONY_SCU"
-dimse_retrieve_mode = "get"
 incoming_store_port = 11112
 persistent_store_scp = true
 use_tls = false
