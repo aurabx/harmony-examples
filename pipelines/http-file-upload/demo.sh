@@ -1,94 +1,159 @@
 #!/bin/bash
+# HTTP File Upload Demo Script
+# Starts Harmony with a file upload endpoint and demonstrates uploading a file to local storage
+
 set -e
 
-# Change to project root
-cd "$(dirname "$0")/../.."
+# Colors for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m' # No Color
+
+# Configuration
+HARMONY_PORT=8080
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TMP_DIR="$SCRIPT_DIR/tmp"
+UPLOADS_DIR="$TMP_DIR/uploads"
+export TMP_DIR
+
+echo -e "${BLUE}=== HTTP File Upload Demo ===${NC}"
+echo "This script demonstrates Harmony's HTTP file upload to local storage"
+echo ""
+
+# Check for required tools
+echo -e "${YELLOW}Checking prerequisites...${NC}"
+if ! command -v curl &> /dev/null; then
+    echo -e "${RED}Error: curl not found. Please install curl.${NC}"
+    exit 1
+fi
+
+if ! command -v harmony &> /dev/null; then
+    echo -e "${RED}Error: harmony not found. Please install Harmony.${NC}"
+    exit 1
+fi
+
+echo -e "${GREEN}✓ All prerequisites found${NC}"
+echo ""
+
+# Setup directories
+echo -e "${YELLOW}Setting up test environment...${NC}"
+rm -rf "$UPLOADS_DIR"
+mkdir -p "$UPLOADS_DIR/files"
+mkdir -p "$TMP_DIR"
+echo -e "${GREEN}✓ Test environment ready${NC}"
+echo ""
 
 # Create a test file
-echo "This is a test file content for upload demo." > test_upload.txt
-echo "Created test_upload.txt"
+TEST_FILE="$TMP_DIR/test_upload.txt"
+echo "This is a test file content for upload demo." > "$TEST_FILE"
+echo -e "${GREEN}✓ Created test file: $TEST_FILE${NC}"
+echo ""
 
-# Ensure clean state
-rm -rf examples/http-file-upload/tmp
-mkdir -p examples/http-file-upload/tmp/uploads
+# Cleanup function
+cleanup() {
+    echo ""
+    echo -e "${YELLOW}Cleaning up...${NC}"
 
-# Start Harmony in background
-echo "Starting Harmony Proxy..."
-harmony --config examples/http-file-upload/config.toml > examples/http-file-upload/server.log 2>&1 &
-SERVER_PID=$!
+    if [ ! -z "$HARMONY_PID" ] && kill -0 $HARMONY_PID 2>/dev/null; then
+        echo "  Stopping Harmony (PID: $HARMONY_PID)..."
+        kill $HARMONY_PID
+        wait $HARMONY_PID 2>/dev/null || true
+    fi
 
-# Wait for server to start (loop up to 60s)
-echo "Waiting for server to start..."
-MAX_RETRIES=30
-for i in $(seq 1 $MAX_RETRIES); do
-    if curl -s http://127.0.0.1:8080/health > /dev/null; then
-        echo "Server is up!"
+    rm -f "$TEST_FILE"
+
+    echo -e "${GREEN}✓ Cleanup complete${NC}"
+}
+
+trap cleanup EXIT INT TERM
+
+# Start Harmony in background (run from SCRIPT_DIR so relative paths in config resolve correctly)
+echo -e "${YELLOW}Starting Harmony on port $HARMONY_PORT...${NC}"
+cd "$SCRIPT_DIR"
+harmony --config ./config.toml > "$TMP_DIR/harmony.log" 2>&1 &
+HARMONY_PID=$!
+echo -e "${GREEN}✓ Harmony started (PID: $HARMONY_PID)${NC}"
+
+# Wait for Harmony to be ready
+echo -e "${YELLOW}Waiting for Harmony to be ready...${NC}"
+for i in {1..30}; do
+    if nc -z 127.0.0.1 $HARMONY_PORT 2>/dev/null; then
+        echo -e "${GREEN}✓ Harmony is ready${NC}"
         break
     fi
-    # If not health endpoint, check if port is open by trying connect
-    if nc -z 127.0.0.1 8080 2>/dev/null; then
-         echo "Server port is open!"
-         break
-    fi
-    
-    if [ "$i" -eq "$MAX_RETRIES" ]; then
-        echo "Timeout waiting for server to start"
-        cat examples/http-file-upload/server.log
+    if [ $i -eq 30 ]; then
+        echo -e "${RED}Error: Harmony did not start in time${NC}"
+        echo "Check logs: $TMP_DIR/harmony.log"
+        cat "$TMP_DIR/harmony.log"
         exit 1
     fi
     echo -n "."
-    sleep 2
+    sleep 1
 done
 echo ""
 
-# Function to cleanup
-cleanup() {
-    echo "Stopping server..."
-    kill $SERVER_PID
-    rm test_upload.txt
-}
-trap cleanup EXIT
+echo ""
+echo -e "${BLUE}=== Running Tests ===${NC}"
+echo ""
 
-# Upload the file
-echo "Uploading file..."
-RESPONSE=$(curl -s -X POST http://127.0.0.1:8080/upload --data-binary @test_upload.txt)
+# Test 1: Upload a file
+echo -e "${YELLOW}Test 1: Upload a file via POST /upload${NC}"
+echo "  Command: curl -X POST http://127.0.0.1:$HARMONY_PORT/upload --data-binary @test_upload.txt"
+RESPONSE=$(curl -s -X POST http://127.0.0.1:$HARMONY_PORT/upload --data-binary @"$TEST_FILE")
 
-echo "Response: $RESPONSE"
+echo "  Response: $RESPONSE"
 
-# Check if response contains location
-LOCATION=$(echo $RESPONSE | grep -o '"location":"[^"]*"' | cut -d'"' -f4)
+# Extract location from response
+LOCATION=$(echo "$RESPONSE" | grep -o '"location":"[^"]*"' | cut -d'"' -f4)
 
 if [ -z "$LOCATION" ]; then
-    echo "❌ Upload failed, no location returned"
-    cat examples/http-file-upload/server.log
+    echo -e "${RED}  ✗ Upload failed: no location returned${NC}"
+    echo "  Harmony logs:"
+    cat "$TMP_DIR/harmony.log"
     exit 1
 fi
 
-echo "✅ File uploaded to: $LOCATION"
+echo -e "${GREEN}  ✓ File uploaded, location: $LOCATION${NC}"
+echo ""
 
-# Verify file exists on disk
-# The location is typically full path or relative to root. 
-# Our root is ./tmp/uploads, and write_pattern is files/{uuid}.bin
-# The location returned by storage backend is {root}/{path}
-# So if root is ./tmp/uploads, location is ./tmp/uploads/files/UUID.bin
+# Test 2: Verify file exists on disk
+echo -e "${YELLOW}Test 2: Verify file exists on disk${NC}"
+if ls "$UPLOADS_DIR/files/"*.bin 1>/dev/null 2>&1; then
+    UPLOADED_FILE=$(ls "$UPLOADS_DIR/files/"*.bin | head -n 1)
+    echo -e "${GREEN}  ✓ File found on disk: $UPLOADED_FILE${NC}"
 
-# Check if file exists
-if ls examples/http-file-upload/tmp/uploads/files/*.bin 1> /dev/null 2>&1; then
-    UPLOADED_FILE=$(ls examples/http-file-upload/tmp/uploads/files/*.bin | head -n 1)
-    echo "✅ Verified file exists on disk: $UPLOADED_FILE"
-    
-    # Verify content
     CONTENT=$(cat "$UPLOADED_FILE")
-    if [ "$CONTENT" == "This is a test file content for upload demo." ]; then
-         echo "✅ Content matches!"
+    EXPECTED="This is a test file content for upload demo."
+    if [ "$CONTENT" = "$EXPECTED" ]; then
+        echo -e "${GREEN}  ✓ File content matches${NC}"
     else
-         echo "❌ Content mismatch!"
-         echo "Expected: This is a test file content for upload demo."
-         echo "Got: $CONTENT"
-         exit 1
+        echo -e "${RED}  ✗ Content mismatch${NC}"
+        echo "  Expected: $EXPECTED"
+        echo "  Got:      $CONTENT"
+        exit 1
     fi
 else
-    echo "❌ File not found on disk"
-    ls -R examples/http-file-upload/tmp
+    echo -e "${RED}  ✗ No uploaded file found in $UPLOADS_DIR/files/${NC}"
+    echo "  Directory contents:"
+    ls -R "$UPLOADS_DIR" || true
     exit 1
 fi
+echo ""
+
+echo -e "${BLUE}=== Summary ===${NC}"
+echo ""
+echo "HTTP File Upload Capabilities:"
+echo "  ✅ POST /upload accepts binary file body"
+echo "  ✅ File stored to local filesystem"
+echo "  ✅ Response includes storage location"
+echo "  ✅ File content preserved correctly"
+echo ""
+echo "Logs available at:"
+echo "  Harmony: $TMP_DIR/harmony.log"
+echo ""
+echo -e "${GREEN}Demo complete!${NC}"
+echo ""
+echo "Press Enter to stop services and exit..."
+read
