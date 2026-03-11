@@ -18,6 +18,11 @@
   {
     "operation": "default",
     "spec": {
+      "command": {
+        "operation": "query",
+        "params": {},
+        "source": "jolt_transform"
+      },
       "data": {
         "dimse_identifier": {
           "00100020": {
@@ -40,9 +45,7 @@
             "vr": "SH",
             "Value": []
           }
-        },
-        "dimse_op": "find",
-        "operation_type": "C-FIND"
+        }
       }
     }
   }

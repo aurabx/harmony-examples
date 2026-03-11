@@ -102,7 +102,7 @@ curl http://127.0.0.1:9091/admin/pipelines | jq .
                   │
                   ▼
          ┌────────────────────────┐
-         │  fhir_dimse_meta       │  Set dimse_op="find"
+         │  fhir_dimse_meta       │  Set command.operation="query"
          └────────┬───────────────┘
                   │
                   ▼
@@ -143,7 +143,7 @@ curl http://127.0.0.1:9091/admin/pipelines | jq .
 1. `imagingstudy_filter` - Path validation (`path_filter` with allow/deny rules)
 2. `query_to_target` - Query param extraction (`metadata_transform`)
 3. `json_extractor` - Request normalization
-4. `fhir_dimse_meta` - Set DIMSE operation (`metadata_transform`)
+4. `fhir_dimse_meta` - Set command operation (`metadata_transform`)
 5. `fhir_to_dicom_transform` - Build DICOM query (`transform` with context)
 
 **Right Side (Response Processing):**
@@ -479,7 +479,7 @@ examples/fhir_dicom/
 │   └── fhir_imagingstudy.toml                     # Pipeline definition
 ├── transforms/
 │   ├── query_to_target_details.json               # Query param extraction
-│   ├── metadata_set_dimse_op.json                 # Set DIMSE operation
+│   ├── metadata_set_command.json                   # Set Command (operation type)
 │   ├── fhir_to_dicom_params.json                  # Build DICOM query (context-aware)
 │   ├── enrich_with_jmix_urls.json                 # Add JMIX URLs (context-aware)
 │   └── dicom_to_imagingstudy_simple.json          # DICOM → FHIR (context-aware)

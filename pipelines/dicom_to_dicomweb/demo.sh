@@ -129,6 +129,14 @@ fi
 echo -e "${GREEN}✓ Prerequisites found${NC}"
 echo ""
 
+# Kill any existing process on the DICOMweb port before starting
+EXISTING_PID=$(lsof -ti :$DICOMWEB_PORT 2>/dev/null || true)
+if [ -n "$EXISTING_PID" ]; then
+    echo -e "${YELLOW}Killing existing process on port $DICOMWEB_PORT (PID: $EXISTING_PID)...${NC}"
+    kill $EXISTING_PID 2>/dev/null || true
+    sleep 1
+fi
+
 # Start DICOMweb server
 echo -e "${YELLOW}Starting DICOMweb backend server on port $DICOMWEB_PORT...${NC}"
 python3 -u "$TMP_DIR/dicomweb_server.py" > "$TMP_DIR/dicomweb.log" 2>&1 &
@@ -143,6 +151,14 @@ if ! curl -s http://127.0.0.1:$DICOMWEB_PORT/dicom-web/studies > /dev/null 2>&1;
 fi
 echo -e "${GREEN}✓ DICOMweb server is ready${NC}"
 echo ""
+
+# Kill any existing process on the DICOM port before starting
+EXISTING_PID=$(lsof -ti :11112 2>/dev/null || true)
+if [ -n "$EXISTING_PID" ]; then
+    echo -e "${YELLOW}Killing existing process on port 11112 (PID: $EXISTING_PID)...${NC}"
+    kill $EXISTING_PID 2>/dev/null || true
+    sleep 1
+fi
 
 # Start Harmony in background
 echo -e "${YELLOW}Starting Harmony bridge...${NC}"

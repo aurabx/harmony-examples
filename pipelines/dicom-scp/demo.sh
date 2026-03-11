@@ -205,6 +205,14 @@ trap cleanup EXIT INT TERM
 echo -e "${YELLOW}Harmony already available${NC}"
 echo ""
 
+# Kill any existing process on the DICOM port before starting
+EXISTING_PID=$(lsof -ti :$HARMONY_PORT 2>/dev/null || true)
+if [ -n "$EXISTING_PID" ]; then
+    echo -e "${YELLOW}Killing existing process on port $HARMONY_PORT (PID: $EXISTING_PID)...${NC}"
+    kill $EXISTING_PID 2>/dev/null || true
+    sleep 1
+fi
+
 # Start Harmony in background
 echo -e "${YELLOW}Starting Harmony DICOM SCP on port $HARMONY_PORT...${NC}"
 cd "$SCRIPT_DIR"
@@ -259,10 +267,10 @@ if [ -f "$TEST_DCM" ]; then
         echo -e "${GREEN}  ✓ C-STORE succeeded${NC}"
         TEST_STATUS_store="✓"
         
-        # Verify data is in Orthanc
-        sleep 1
-        ORTHANC_RESPONSE=$(curl -s -u orthanc:orthanc http://127.0.0.1:$ORTHANC_HTTP_PORT/studies)
-        ORTHANC_STUDIES=$(echo "$ORTHANC_RESPONSE" | grep -o '"' | wc -l | tr -d ' ')
+        # Verify data is in Orthanc (try with and without auth, --fail returns non-zero on HTTP errors)
+        sleep 2
+        ORTHANC_RESPONSE=$(curl -sf http://127.0.0.1:$ORTHANC_HTTP_PORT/studies 2>/dev/null || curl -sf -u orthanc:orthanc http://127.0.0.1:$ORTHANC_HTTP_PORT/studies 2>/dev/null || echo "[]")
+        ORTHANC_STUDIES=$(echo "$ORTHANC_RESPONSE" | python3 -c "import sys,json; print(len(json.load(sys.stdin)))" 2>/dev/null || echo "0")
         if [ "$ORTHANC_STUDIES" -gt 0 ]; then
             echo -e "${GREEN}  ✓ Verified: Study stored in Orthanc${NC}"
         else
@@ -277,6 +285,9 @@ else
     TEST_STATUS_store="⚠"
 fi
 echo ""
+
+# Allow Orthanc time to index the stored instance
+sleep 2
 
 # Test 3: C-FIND Study Level - Query for the specific study we just stored
 echo -e "${YELLOW}Test 3: C-FIND (Query stored study)${NC}"

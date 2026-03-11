@@ -80,7 +80,7 @@ type = "json_extractor"
 [middleware.fhir_dimse_meta]
 type = "metadata_transform"
 [middleware.fhir_dimse_meta.options]
-spec_path = "metadata_set_dimse_op.json"
+spec_path = "metadata_set_command.json"
 fail_on_error = true
 
 [middleware.fhir_to_dicom_transform]

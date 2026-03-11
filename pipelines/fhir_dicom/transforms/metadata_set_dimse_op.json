@@ -2,9 +2,20 @@
   {
     "operation": "shift",
     "spec": {
-      "*": "&",
-      "#find": "metadata.dimse_op",
-      "#STUDY": "metadata.query_level"
+      "*": "&"
+    }
+  },
+  {
+    "operation": "default",
+    "spec": {
+      "command": {
+        "operation": "query",
+        "params": {},
+        "source": "jolt_transform"
+      },
+      "metadata": {
+        "query_level": "STUDY"
+      }
     }
   }
 ]

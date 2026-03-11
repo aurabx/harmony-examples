@@ -1,5 +1,9 @@
 {
-  "operation": "find",
+  "command": {
+    "operation": "query",
+    "params": {},
+    "source": "sample_response"
+  },
   "success": true,
   "matches": [
     {
