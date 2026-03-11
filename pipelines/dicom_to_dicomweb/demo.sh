@@ -299,8 +299,8 @@ echo "The bridge is ready to accept DICOM connections on 127.0.0.1:11112"
 echo "and will transform them to DICOMweb calls to the backend."
 echo "Supported operations: C-FIND (QIDO-RS), C-STORE (STOW-RS)"
 echo ""
-echo "Press Ctrl+C to stop the bridge and exit..."
+echo "Press Enter to stop the bridge and exit..."
 echo ""
 
-# Keep running
-wait
+# Keep running until user presses Enter
+read
