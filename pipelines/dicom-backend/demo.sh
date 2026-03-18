@@ -60,6 +60,32 @@ echo ""
 # Setup Orthanc Docker container
 echo -e "${YELLOW}Setting up Orthanc Docker container...${NC}"
 
+# Check for port conflicts before attempting to start
+PORTS_IN_USE=()
+for PORT in $ORTHANC_DICOM_PORT $ORTHANC_HTTP_PORT; do
+    if lsof -i ":$PORT" -sTCP:LISTEN > /dev/null 2>&1; then
+        CONFLICTING=$(lsof -i ":$PORT" -sTCP:LISTEN -Fp 2>/dev/null | head -1 | sed 's/^p//')
+        CONFLICTING_NAME=$(ps -p "$CONFLICTING" -o comm= 2>/dev/null || echo "unknown")
+        # Check if it's a Docker container
+        DOCKER_CONTAINER=$(docker ps --filter "publish=$PORT" --format "{{.Names}}" 2>/dev/null)
+        if [ -n "$DOCKER_CONTAINER" ]; then
+            echo -e "${RED}✗ Port $PORT is already in use by Docker container: $DOCKER_CONTAINER${NC}"
+            echo -e "  Fix: docker stop $DOCKER_CONTAINER"
+        else
+            echo -e "${RED}✗ Port $PORT is already in use by process: $CONFLICTING_NAME (PID $CONFLICTING)${NC}"
+            echo -e "  Fix: kill $CONFLICTING"
+        fi
+        PORTS_IN_USE+=($PORT)
+    fi
+done
+
+if [ ${#PORTS_IN_USE[@]} -gt 0 ]; then
+    echo ""
+    echo -e "${RED}Error: Cannot start Orthanc — port conflict on: ${PORTS_IN_USE[*]}${NC}"
+    echo -e "${YELLOW}Stop the conflicting process(es) listed above and re-run this demo.${NC}"
+    exit 1
+fi
+
 # Stop and remove any existing Orthanc container
 docker rm -f harmony-dicom-backend-orthanc 2>/dev/null || true
 
@@ -92,6 +118,8 @@ if [ $? -eq 0 ]; then
     echo -e "${GREEN}✓ Orthanc Docker container started${NC}"
 else
     echo -e "${RED}Error: Failed to start Orthanc container${NC}"
+    echo -e "${YELLOW}Docker output:${NC}"
+    cat "$TMP_DIR/orthanc_container.log"
     exit 1
 fi
 
