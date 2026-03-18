@@ -29,3 +29,10 @@ tmp
 /.phpunit.cache/**
 /pipelines/http3-listener/certs
 /node_modules
+/.agents
+/.automatic
+/.claude
+/.codex
+/.mcp.json
+/opencode.json
+/test_upload.txt
