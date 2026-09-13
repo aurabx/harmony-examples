@@ -1,0 +1,32 @@
+# Harmony B: receiver pipeline
+#
+# Receives an HTTP POST from Harmony A that carries a DIMSE query. The
+# dicom_to_http middleware on Harmony A sets the x-dimse-op and x-query-level
+# headers. DicomScuStreamingBackend runs the query against NightOwl and
+# streams each DICOM instance back to Harmony A as NDJSON.
+#
+# The NightOwl host, port and AE title must match hooks/common.sh.
+
+[pipelines.receiver]
+description = "HTTP streaming endpoint → dicom_scu_streaming backend against NightOwl"
+networks = ["http_network"]
+endpoints = ["stream_endpoint"]
+backends = ["nightowl"]
+middleware = []
+
+[endpoints.stream_endpoint]
+service = "http_streaming"
+
+[endpoints.stream_endpoint.options]
+path_prefix = "/stream"
+default_format = "ndjson"
+
+[backends.nightowl]
+service = "dicom_scu_streaming"
+
+[backends.nightowl.options]
+aet = "NIGHTOWL2"
+host = "127.0.0.1"
+port = 11112
+local_aet = "HARMONY_B"
+use_tls = false

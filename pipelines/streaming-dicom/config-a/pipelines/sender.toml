@@ -1,0 +1,37 @@
+# Harmony A: sender pipeline
+#
+# Receives DIMSE C-FIND and C-GET requests and converts the DIMSE context to
+# HTTP headers. POSTs the query to Harmony B, which streams the matching DICOM
+# instances back as NDJSON. Harmony A returns them to the DICOM caller.
+#
+# The port and AE title must match hooks/common.sh.
+
+[pipelines.sender]
+description = "DICOM SCP → dicom_to_http middleware → HTTP streaming backend to Harmony B"
+networks = ["dicom_network"]
+endpoints = ["dicom_listener"]
+backends = ["harmony_b_stream"]
+middleware = ["dimse_to_http"]
+
+[endpoints.dicom_listener]
+service = "dicom_scp"
+
+[endpoints.dicom_listener.options]
+local_aet = "HARMONY_A"
+bind_addr = "127.0.0.1"
+port = 11114  # 11112 is taken by NightOwl
+enable_echo = true
+enable_find = true
+enable_get = true
+
+# Sets x-dimse-op and x-query-level so Harmony B knows which operation to run
+[middleware.dimse_to_http]
+type = "dicom_to_http"
+
+[backends.harmony_b_stream]
+service = "http_streaming_backend"
+
+[backends.harmony_b_stream.options]
+base_url = "http://127.0.0.1:18080"
+path_prefix = "/stream"
+format = "ndjson"

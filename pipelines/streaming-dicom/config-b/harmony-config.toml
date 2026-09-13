@@ -1,0 +1,44 @@
+schema_version = "1.2.0"
+
+# Harmony B: HTTP streaming endpoint in front of NightOwl.
+#
+#   getscu --C-GET-->   Harmony A --HTTP POST--> Harmony B --C-GET-->     NightOwl
+#   getscu <--C-STORE-- Harmony A <--NDJSON----  Harmony B <--instances-- NightOwl
+
+[proxy]
+id = "harmony-b"
+pipelines_path = "pipelines"
+
+[logging]
+log_level = "debug"
+log_to_file = false
+
+[runbeam]
+enabled = false
+
+[management]
+enabled = true
+base_path = "admin"
+network = "management"
+
+[network.http_network]
+enable_wireguard = false
+interface = "wg0"  # Unused while WireGuard is off, but the validator rejects an empty value.
+
+[network.http_network.http]
+bind_address = "127.0.0.1"
+bind_port = 18080
+
+[network.management]
+enable_wireguard = false
+interface = "wg0"
+
+[network.management.http]
+bind_address = "127.0.0.1"
+bind_port = 19092
+
+[services.http_streaming]
+module = ""
+
+[services.dicom_scu_streaming]
+module = ""
