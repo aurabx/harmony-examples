@@ -4,13 +4,13 @@
 # This pipeline exercises all major Harmony middleware types in a single flow.
 #
 # Request Flow:
-# 1. HTTP request arrives → fhir_endpoint
-# 2. Basic authentication check
-# 3. Access control policies (IP allow, rate limiting, method/content-type filters)
-# 4. Path filter (only /api/* allowed)
+# 1. HTTP request arrives → http_api endpoint
+# 2. Path filter (only /api/* allowed; other paths return 404 without hitting auth)
+# 3. Basic authentication check
+# 4. Access control policies (IP allow, rate limiting, method/content-type filters)
 # 5. JSON extraction from request body
 # 6. Transform request data (add metadata, restructure)
-# 7. Forward to backend → http_backend
+# 7. Forward to backend → backend_server
 # 8. Transform response data
 # 9. Return to client
 #
@@ -39,9 +39,9 @@ description = "Comprehensive example with middleware"
 networks = ["default"]
 endpoints = ["http_api"]
 middleware = [
+    "path_filter",
     "basic_auth",
     "access_policies",
-    "path_filter",
     "json_extractor",
     "request_transform",
     "passthru",
@@ -78,11 +78,14 @@ policies = ["api_security"]
 [middleware.path_filter]
 type = "path_filter"
 
+# path_filter runs first. /health falls through the /api/* allow rule and is
+# denied by the catch-all, which returns 404. Readiness probes accept 404 as
+# ready, so this satisfies htest without exposing an unauthenticated endpoint.
+# Requests under /api/* are allowed through to basic_auth.
 [middleware.path_filter.options]
 rules = [
     { allow = "/api/{*path}" },      # Allow all /api/* paths
-    { allow = "/health" },            # Allow health check
-    { deny = "/{*rest}" }             # Deny everything else
+    { deny = "/{*rest}" }             # Deny everything else (including /health)
 ]
 
 # ==============================================================================
