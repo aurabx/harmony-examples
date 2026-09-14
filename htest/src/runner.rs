@@ -1,12 +1,14 @@
 /// Core test orchestration: load config, start services, run tests, teardown.
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use anyhow::Result;
 
 use crate::config::TestConfig;
 use crate::http::{run_test, TestResult};
 use crate::mocks::{start_mock, MockServer};
 use crate::process::{
-    run_hook, start_harmony, start_service, RunningService, resolve_harmony_bin,
+    remove_stale_harmony_containers, run_hook, start_harmony, start_service, wait_port_released,
+    RunningService, resolve_harmony_bin,
 };
 use crate::readiness::wait_ready;
 use crate::report;
@@ -112,7 +114,7 @@ pub async fn run_pipeline(
     // Start Harmony
     report::print_section("Starting Harmony");
     let harmony_bin = resolve_harmony_bin();
-    let harmony = start_harmony(
+    let mut harmony = start_harmony(
         pipeline_dir,
         &config.harmony.config,
         &tmp_dir,
@@ -166,10 +168,28 @@ pub async fn run_pipeline(
         }
     }
 
-    // Services, mocks, and Harmony are stopped via Drop here.
-    drop(harmony);
+    // Deterministic teardown before the next pipeline runs. The default Drop
+    // only sends SIGTERM and does not wait, which lets a slow-exiting Harmony
+    // keep its listener bound so the next pipeline binds against the old socket
+    // and every test hits the wrong routes (see AURA-2392). Force-kill Harmony,
+    // then confirm the port is released and sweep any leftover containers.
+    let harmony_port = extract_port(&config.harmony.readiness);
+
+    if let Err(e) = harmony.kill_and_wait().await {
+        report::print_error(&format!("Failed to kill Harmony cleanly: {}", e));
+    }
     drop(running_services);
     drop(mock_servers);
+
+    if let Some(port) = harmony_port {
+        if !wait_port_released(port, Duration::from_secs(5)).await {
+            report::print_error(&format!(
+                "Port {} still held after teardown; the next pipeline may fail to bind",
+                port
+            ));
+        }
+    }
+    remove_stale_harmony_containers().await;
 
     let passed = report::print_summary(pipeline_id, &results, hook_tests_passed);
 

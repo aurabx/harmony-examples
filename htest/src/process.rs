@@ -4,6 +4,7 @@
 /// containers), and ensures cleanup happens even on panic or early exit via RAII guards.
 use std::path::Path;
 use std::process::Stdio;
+use std::time::Duration;
 use anyhow::{Context, Result};
 use tokio::process::{Child, Command};
 
@@ -47,6 +48,23 @@ impl ManagedProcess {
 
     pub fn id(&self) -> Option<u32> {
         self.child.as_ref().and_then(|c| c.id())
+    }
+
+    /// Force-kill the process with SIGKILL and wait for it to be reaped.
+    ///
+    /// Used for deterministic teardown between pipelines. The default `Drop`
+    /// only sends SIGTERM and does not wait, which lets a slow-exiting Harmony
+    /// keep its listener socket bound while the next pipeline starts. Clears the
+    /// held child so `Drop` becomes a no-op.
+    pub async fn kill_and_wait(&mut self) -> Result<()> {
+        if let Some(mut child) = self.child.take() {
+            // tokio's Child::kill sends SIGKILL and awaits the process exit.
+            child
+                .kill()
+                .await
+                .with_context(|| format!("Failed to kill process '{}'", self.name))?;
+        }
+        Ok(())
     }
 }
 
@@ -281,6 +299,74 @@ pub async fn run_hook(script_path: &Path, pipeline_dir: &Path, tmp_dir: &Path) -
 /// Checks the HARMONY_BIN environment variable first, then `harmony` on PATH.
 pub fn resolve_harmony_bin() -> String {
     std::env::var("HARMONY_BIN").unwrap_or_else(|_| "harmony".to_string())
+}
+
+/// Poll until no process holds a LISTEN socket on `port`, or `timeout` elapses.
+///
+/// Returns `true` once the port is released, `false` if it is still held at the
+/// deadline. Used between pipelines to confirm the previous Harmony's listener
+/// is gone before the next one tries to bind the same port. Best-effort and
+/// Unix-only (relies on `lsof`); on other platforms it returns `true` at once.
+pub async fn wait_port_released(port: u16, timeout: Duration) -> bool {
+    #[cfg(unix)]
+    {
+        let deadline = tokio::time::Instant::now() + timeout;
+        let poll_interval = Duration::from_millis(150);
+
+        loop {
+            let held = match Command::new("lsof")
+                .args(["-i", &format!(":{}", port), "-sTCP:LISTEN", "-t"])
+                .output()
+                .await
+            {
+                // Non-empty stdout means at least one PID is still listening.
+                Ok(output) => !output.stdout.iter().all(u8::is_ascii_whitespace),
+                // If lsof is unavailable we cannot observe the port; do not block.
+                Err(_) => return true,
+            };
+
+            if !held {
+                return true;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(poll_interval).await;
+        }
+    }
+
+    #[cfg(not(unix))]
+    {
+        let _ = (port, timeout);
+        true
+    }
+}
+
+/// Remove any leftover Docker containers whose name starts with `harmony-`.
+///
+/// htest names its container fixtures with the `harmony-` prefix (for example
+/// `harmony-dicomweb-orthanc`). A container left behind by a crashed run keeps
+/// its host ports bound and breaks the next pipeline. Best-effort: if Docker is
+/// absent or a removal fails, it is ignored.
+pub async fn remove_stale_harmony_containers() {
+    let output = match Command::new("docker")
+        .args(["ps", "-aq", "--filter", "name=harmony-"])
+        .output()
+        .await
+    {
+        Ok(o) => o,
+        Err(_) => return, // Docker not installed or not running; nothing to do.
+    };
+
+    let ids = String::from_utf8_lossy(&output.stdout);
+    for id in ids.split_whitespace() {
+        let _ = Command::new("docker")
+            .args(["rm", "-f", id])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .await;
+    }
 }
 
 /// Kill any process currently bound to a port (best-effort, Unix only).
