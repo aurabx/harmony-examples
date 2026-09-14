@@ -5,6 +5,18 @@ set -e
 ORTHANC_DICOM_PORT=4242
 ORTHANC_HTTP_PORT=8042
 ORTHANC_AET="ORTHANC"
+HARMONY_DIMSE_PORT=11112
+
+# Refuse to run when the DIMSE port is already held by another process.
+# Otherwise the SCU tools in tests.sh silently connect to that listener
+# instead of Harmony, and results reflect the wrong SCP. See AURA-2394.
+HOLDER=$(lsof -nP -iTCP:${HARMONY_DIMSE_PORT} -sTCP:LISTEN 2>/dev/null | awk 'NR>1 {printf "%s (pid %s)", $1, $2; exit}')
+if [ -n "$HOLDER" ]; then
+    echo "Port ${HARMONY_DIMSE_PORT} is already in use by ${HOLDER}." >&2
+    echo "Harmony cannot bind it; SCU calls in tests.sh would hit that process instead." >&2
+    echo "Stop or reconfigure the holder, then re-run." >&2
+    exit 1
+fi
 
 # Remove stale container
 docker rm -f harmony-orthanc-test 2>/dev/null || true
