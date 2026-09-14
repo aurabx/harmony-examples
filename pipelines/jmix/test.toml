@@ -18,8 +18,10 @@ timeout_secs = 30
 config = "config.toml"
 
 [harmony.readiness]
+# GET /jmix/api/jmix with no studyInstanceUid returns 400 by design.
+# Any HTTP response proves the process is bound; the [[test]] block
+# below exercises the real success path with a query parameter.
 http = "http://127.0.0.1:8084/jmix/api/jmix"
-http_status = [200, 404, 403]
 timeout_secs = 60
 
 [[test]]
