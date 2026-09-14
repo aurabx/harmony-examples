@@ -1,0 +1,24 @@
+title = "JMIX Backend"
+
+[[service]]
+name = "upstream-jmix"
+mock = "jmix"
+mock_port = 9999
+
+[service.readiness]
+http = "http://127.0.0.1:9999/api/jmix/stats"
+timeout_secs = 10
+
+[harmony]
+config = "tmp/test-config.toml"
+
+[harmony.readiness]
+http = "http://127.0.0.1:8085/"
+http_status = [200, 404, 403]
+timeout_secs = 30
+
+[hooks]
+setup = "hooks/setup.sh"
+tests = "hooks/tests.sh"
+
+# Note: setup.sh generates tmp/test-config.toml pointing Harmony at the embedded mock

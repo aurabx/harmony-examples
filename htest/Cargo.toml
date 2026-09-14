@@ -1,0 +1,50 @@
+[package]
+name = "htest"
+version = "0.1.0"
+edition = "2021"
+description = "Harmony example pipeline test runner"
+
+[[bin]]
+name = "htest"
+path = "src/main.rs"
+
+[dependencies]
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# HTTP client for assertions
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+# HTTP server for embedded mocks
+axum = "0.7"
+
+# Config parsing
+toml = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# CLI
+clap = { version = "4", features = ["derive", "env"] }
+
+# Colored output
+colored = "2"
+
+# Async utilities
+tokio-util = "0.7"
+
+# Error handling
+anyhow = "1"
+
+# UUID generation for mock servers
+uuid = { version = "1", features = ["v4"] }
+
+# MIME type guessing
+mime_guess = "2"
+
+# Unix process signals
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+strip = true
+opt-level = "z"

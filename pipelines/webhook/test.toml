@@ -1,0 +1,29 @@
+title = "Webhook Middleware"
+
+[[service]]
+name = "webhook-receiver"
+mock = "webhook"
+mock_port = 9001
+
+[service.readiness]
+http = "http://127.0.0.1:9001/_htest/received"
+timeout_secs = 10
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+http = "http://127.0.0.1:8080/"
+timeout_secs = 30
+
+[[test]]
+name = "POST /echo triggers webhook and returns 200"
+[test.request]
+url = "http://127.0.0.1:8080/echo"
+method = "POST"
+body = '{"hello": "world"}'
+[test.request.headers]
+"Content-Type" = "application/json"
+"Authorization" = "Bearer inbound-token"
+[test.expect]
+status = 200

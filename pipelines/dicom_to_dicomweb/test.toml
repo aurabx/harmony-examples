@@ -1,0 +1,20 @@
+title = "DICOM to DICOMweb"
+
+[[service]]
+name = "dicomweb-backend"
+mock = "dicomweb"
+mock_port = 8042
+
+[service.readiness]
+http = "http://127.0.0.1:8042/dicom-web/studies"
+timeout_secs = 10
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:11112"
+timeout_secs = 30
+
+[hooks]
+tests = "hooks/tests.sh"

@@ -1,0 +1,13 @@
+title = "DICOM SCP"
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+# C-ECHO via echoscu — Harmony is ready when it accepts DICOM associations
+command = ["echoscu", "-aec", "HARMONY_SCP", "127.0.0.1", "11112"]
+timeout_secs = 30
+
+[hooks]
+setup = "hooks/setup.sh"
+tests = "hooks/tests.sh"

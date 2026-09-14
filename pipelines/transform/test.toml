@@ -1,0 +1,21 @@
+title = "Transform"
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+http = "http://127.0.0.1:8083/transform"
+timeout_secs = 30
+
+[[test]]
+name = "POST /transform returns 200 with JSON"
+[test.request]
+url = "http://127.0.0.1:8083/transform"
+method = "POST"
+body = '{"resourceType": "Patient", "id": "123"}'
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+status = 200
+body_is_json = true
+body_contains = "resourceType"

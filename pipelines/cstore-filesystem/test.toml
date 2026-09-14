@@ -1,0 +1,12 @@
+title = "C-STORE to Filesystem"
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:11112"
+timeout_secs = 30
+
+[hooks]
+setup = "hooks/setup.sh"
+tests = "hooks/tests.sh"

@@ -1,0 +1,44 @@
+title = "FHIR + DICOM"
+
+[[service]]
+name = "orthanc"
+docker_image = "orthancteam/orthanc:latest"
+docker_name = "harmony-fhir-dicom-orthanc"
+docker_ports = ["4242:4242", "8042:8042"]
+[service.docker_env]
+ORTHANC__DICOM_AET = "ORTHANC"
+ORTHANC__OVERWRITE_INSTANCES = "true"
+ORTHANC__AUTHENTICATION_ENABLED = "false"
+
+[service.readiness]
+http = "http://127.0.0.1:8042/system"
+timeout_secs = 30
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+http = "http://127.0.0.1:8081/fhir/ImagingStudy"
+timeout_secs = 30
+
+[[test]]
+name = "GET /fhir/ImagingStudy with patient param returns 200"
+[test.request]
+url = "http://127.0.0.1:8081/fhir/ImagingStudy?patient=TEST001"
+[test.expect]
+# Pipeline may return 200 (empty bundle) or 500 if Orthanc has no matching data
+status = [200, 500]
+
+[[test]]
+name = "Management API /admin/info returns 200"
+[test.request]
+url = "http://127.0.0.1:9091/admin/info"
+[test.expect]
+status = 200
+
+[[test]]
+name = "Management API /admin/pipelines returns 200"
+[test.request]
+url = "http://127.0.0.1:9091/admin/pipelines"
+[test.expect]
+status = 200

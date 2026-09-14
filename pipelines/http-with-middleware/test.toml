@@ -1,0 +1,77 @@
+title = "HTTP with Middleware"
+
+[[service]]
+name = "backend"
+command = ["python3", "-m", "http.server", "8888"]
+workdir = "tmp/backend"
+
+[service.readiness]
+http = "http://127.0.0.1:8888/"
+timeout_secs = 15
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+http = "http://127.0.0.1:8080/health"
+http_status = [200, 404]
+timeout_secs = 30
+
+[[test]]
+name = "Authenticated GET /api/data.json returns 200"
+[test.request]
+url = "http://127.0.0.1:8080/api/data.json"
+basic_auth = "testuser:testpass"
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+status = 200
+body_is_json = true
+
+[[test]]
+name = "Path filter blocks /invalid/path"
+[test.request]
+url = "http://127.0.0.1:8080/invalid/path"
+basic_auth = "testuser:testpass"
+[test.expect]
+status = 404
+
+[[test]]
+name = "Method filter blocks DELETE"
+[test.request]
+url = "http://127.0.0.1:8080/api/transform"
+method = "DELETE"
+basic_auth = "testuser:testpass"
+[test.expect]
+status = [403, 405]
+
+[[test]]
+name = "Content-type filter blocks text/plain"
+[test.request]
+url = "http://127.0.0.1:8080/api/data.json"
+basic_auth = "testuser:testpass"
+[test.request.headers]
+"Content-Type" = "text/plain"
+[test.expect]
+status = [403, 415]
+
+[[test]]
+name = "Basic auth rejects missing credentials"
+[test.request]
+url = "http://127.0.0.1:8080/api/transform"
+method = "POST"
+body = '{"test": "data"}'
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+status = 401
+
+[[test]]
+name = "Management API /admin/info returns 200"
+[test.request]
+url = "http://127.0.0.1:9090/admin/info"
+[test.expect]
+status = 200
+
+[hooks]
+setup = "hooks/setup.sh"
