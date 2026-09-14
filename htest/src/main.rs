@@ -109,7 +109,15 @@ async fn run_one(pipeline_id: &str, examples_dir: &Path) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    match runner::run_pipeline(pipeline_id, &pipeline_dir, examples_dir).await {
+    let harmony_bin = match process::resolve_harmony_bin(examples_dir).await {
+        Ok(bin) => bin,
+        Err(e) => {
+            eprintln!("{} {}", "error:".red().bold(), e);
+            return ExitCode::FAILURE;
+        }
+    };
+
+    match runner::run_pipeline(pipeline_id, &pipeline_dir, examples_dir, &harmony_bin).await {
         Ok(outcome) => {
             if outcome.passed {
                 ExitCode::SUCCESS
@@ -132,6 +140,15 @@ async fn run_all(examples_dir: &Path) -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    // Build the harmony binary once, before any pipeline runs.
+    let harmony_bin = match process::resolve_harmony_bin(examples_dir).await {
+        Ok(bin) => bin,
+        Err(e) => {
+            eprintln!("{} {}", "error:".red().bold(), e);
+            return ExitCode::FAILURE;
+        }
+    };
+
     let mut batch_results: Vec<(&str, bool)> = Vec::new();
     let mut any_failed = false;
 
@@ -139,7 +156,7 @@ async fn run_all(examples_dir: &Path) -> ExitCode {
     let owned: Vec<(String, PathBuf)> = pipelines;
 
     for (id, dir) in &owned {
-        match runner::run_pipeline(id, dir, examples_dir).await {
+        match runner::run_pipeline(id, dir, examples_dir, &harmony_bin).await {
             Ok(outcome) => {
                 batch_results.push((id.as_str(), outcome.passed));
                 if !outcome.passed {

@@ -8,7 +8,7 @@ use crate::http::{run_test, TestResult};
 use crate::mocks::{start_mock, MockServer};
 use crate::process::{
     remove_stale_harmony_containers, run_hook, start_harmony, start_service, wait_port_released,
-    RunningService, resolve_harmony_bin,
+    RunningService,
 };
 use crate::readiness::wait_ready;
 use crate::report;
@@ -29,6 +29,7 @@ pub async fn run_pipeline(
     pipeline_id: &str,
     pipeline_dir: &Path,
     _examples_dir: &Path,
+    harmony_bin: &str,
 ) -> Result<RunOutcome> {
     // Load test.toml
     let test_toml_path = pipeline_dir.join("test.toml");
@@ -113,12 +114,11 @@ pub async fn run_pipeline(
 
     // Start Harmony
     report::print_section("Starting Harmony");
-    let harmony_bin = resolve_harmony_bin();
     let mut harmony = start_harmony(
         pipeline_dir,
         &config.harmony.config,
         &tmp_dir,
-        &harmony_bin,
+        harmony_bin,
     )
     .await
     .map_err(|e| anyhow::anyhow!("Failed to start Harmony: {}", e))?;
