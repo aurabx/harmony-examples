@@ -41,8 +41,12 @@ sleep 2
 # C-FIND
 echo "Test 3: C-FIND"
 findscu -v -aec $HARMONY_AET -S 127.0.0.1 $HARMONY_PORT -k "0020,000D=1.2.3.4.5.6.7" > "$TMP_DIR/find_output.txt" 2>&1
-if grep -q "Releasing Association" "$TMP_DIR/find_output.txt"; then
-    MATCHES=$(grep "^I: Find Response:" "$TMP_DIR/find_output.txt" | wc -l | tr -d ' ')
+# findscu -v prints the response identifier, which for a UI value (e.g. StudyInstanceUID)
+# includes the DICOM even-length NULL pad (0x00). That NULL makes find_output.txt a binary
+# file, so grep without -a silently reports no match and the check false-fails even though
+# the C-FIND succeeded. -a forces grep to treat the file as text. See AURA-2394.
+if grep -a -q "Releasing Association" "$TMP_DIR/find_output.txt"; then
+    MATCHES=$(grep -a "^I: Find Response:" "$TMP_DIR/find_output.txt" | wc -l | tr -d ' ')
     [ "$MATCHES" -gt 0 ] && pass "C-FIND returned $MATCHES result(s)" || pass "C-FIND completed (no matches)"
 else
     fail "C-FIND failed"
