@@ -1,0 +1,31 @@
+title = "HTTP File Upload"
+
+[[service]]
+name = "upload-target"
+mock = "file-server"
+mock_port = 8888
+workdir = "tmp/uploads"
+
+[service.readiness]
+http = "http://127.0.0.1:8888/"
+timeout_secs = 10
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+timeout_secs = 30
+
+[[test]]
+name = "POST file upload returns 200 with location"
+[test.request]
+url = "http://127.0.0.1:8080/upload"
+method = "POST"
+body = "This is a test file content for upload demo."
+[test.request.headers]
+"Content-Type" = "application/octet-stream"
+"Content-Disposition" = "attachment; filename=\"test.bin\""
+[test.expect]
+status = [200, 201]
+body_contains = "location"

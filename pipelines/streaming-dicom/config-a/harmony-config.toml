@@ -1,0 +1,46 @@
+schema_version = "1.2.0"
+
+# Harmony A: DICOM SCP that forwards queries to Harmony B over HTTP.
+#
+#   getscu --C-GET-->   Harmony A --HTTP POST--> Harmony B --C-GET-->     NightOwl
+#   getscu <--C-STORE-- Harmony A <--NDJSON----  Harmony B <--instances-- NightOwl
+
+[proxy]
+id = "harmony-a"
+pipelines_path = "pipelines"
+
+[logging]
+log_level = "debug"
+log_to_file = false
+
+[runbeam]
+enabled = false
+
+[management]
+enabled = true
+base_path = "admin"
+network = "management"
+
+# The dicom_scp endpoint sets its own port in pipelines/sender.toml.
+# The validator requires an HTTP section here. Harmony starts only the DIMSE adapter on this network.
+[network.dicom_network]
+enable_wireguard = false
+interface = "wg0"  # Unused while WireGuard is off, but the validator rejects an empty value.
+
+[network.dicom_network.http]
+bind_address = "127.0.0.1"
+bind_port = 18081
+
+[network.management]
+enable_wireguard = false
+interface = "wg0"
+
+[network.management.http]
+bind_address = "127.0.0.1"
+bind_port = 19091
+
+[services.dicom_scp]
+module = ""
+
+[services.http_streaming_backend]
+module = ""

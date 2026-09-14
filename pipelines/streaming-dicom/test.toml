@@ -1,0 +1,29 @@
+title = "Streaming DICOM bridge (pull)"
+
+# Two Harmony instances bridge a DICOM client to NightOwl:
+#
+#   getscu --C-GET-->   Harmony A --HTTP POST--> Harmony B --C-GET-->     NightOwl
+#   getscu <--C-STORE-- Harmony A <--NDJSON----  Harmony B <--instances-- NightOwl
+#
+# NightOwl must already be running on the host (AE NIGHTOWL2, port 11112).
+# Harmony A is the main Harmony process. Harmony B starts first as a service.
+
+[harmony]
+config = "config-a/harmony-config.toml"
+
+[harmony.readiness]
+command = ["echoscu", "-aec", "HARMONY_A", "127.0.0.1", "11114"]
+timeout_secs = 60
+
+# Uses HARMONY_BIN when set, so both instances run the same binary as the main Harmony process.
+[[service]]
+name = "harmony-b"
+command = ["bash", "-c", "exec \"${HARMONY_BIN:-harmony}\" --config config-b/harmony-config.toml"]
+
+[service.readiness]
+tcp = "127.0.0.1:18080"
+timeout_secs = 60
+
+[hooks]
+setup = "hooks/setup.sh"
+tests = "hooks/tests.sh"

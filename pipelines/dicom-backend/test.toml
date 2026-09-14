@@ -1,0 +1,12 @@
+title = "DICOM Backend"
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+http = "http://127.0.0.1:8085/echo"
+timeout_secs = 30
+
+[hooks]
+setup = "hooks/setup.sh"
+tests = "hooks/tests.sh"

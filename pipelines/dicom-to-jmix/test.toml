@@ -1,0 +1,30 @@
+title = "DICOM to JMIX"
+
+[[service]]
+name = "upstream-jmix"
+mock = "jmix"
+mock_port = 9998
+
+[service.readiness]
+http = "http://127.0.0.1:9998/api/jmix/stats"
+timeout_secs = 10
+
+[harmony]
+# Runtime-generated config that points to the embedded mock
+config = "tmp/test-config.toml"
+
+[harmony.readiness]
+http = "http://127.0.0.1:8086/"
+http_status = [200, 404, 403]
+timeout_secs = 30
+
+[[test]]
+name = "HTTP JMIX query endpoint responds"
+[test.request]
+url = "http://127.0.0.1:8086/jmix/api/jmix?studyInstanceUid=1.2.3.test"
+[test.expect]
+status = [200, 404]
+
+[hooks]
+setup = "hooks/setup.sh"
+tests = "hooks/tests.sh"

@@ -1,0 +1,26 @@
+title = "FHIR to Legacy"
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+http = "http://127.0.0.1:8080/Patient"
+timeout_secs = 30
+
+[[test]]
+name = "GET /Patient returns 200"
+[test.request]
+url = "http://127.0.0.1:8080/Patient"
+[test.expect]
+status = 200
+
+[[test]]
+name = "POST FHIR Patient resource returns 200 or 201"
+[test.request]
+url = "http://127.0.0.1:8080/Patient"
+method = "POST"
+body = '{"resourceType":"Patient","id":"example","name":[{"family":"Smith","given":["John"]}]}'
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+status = [200, 201]

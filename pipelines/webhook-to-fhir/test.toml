@@ -1,0 +1,19 @@
+title = "Webhook to FHIR"
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+http = "http://127.0.0.1:8080/webhooks/patient"
+timeout_secs = 30
+
+[[test]]
+name = "POST /webhooks/patient returns 200 or 201"
+[test.request]
+url = "http://127.0.0.1:8080/webhooks/patient"
+method = "POST"
+body = '{"patientId": "123", "firstName": "John", "lastName": "Smith"}'
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+status = [200, 201]

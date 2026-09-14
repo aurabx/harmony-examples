@@ -1,0 +1,43 @@
+title = "HTTP to HTTP"
+
+[harmony]
+config = "config.toml"
+
+# Backend: simple file server
+[[service]]
+name = "backend"
+command = ["python3", "-m", "http.server", "8888"]
+workdir = "tmp/backend"
+
+[service.readiness]
+http = "http://127.0.0.1:8888/"
+timeout_secs = 15
+
+[harmony.readiness]
+http = "http://127.0.0.1:8080/"
+timeout_secs = 30
+
+[[test]]
+name = "GET / proxies to backend"
+[test.request]
+url = "http://127.0.0.1:8080/"
+[test.expect]
+status = 200
+
+[[test]]
+name = "GET /api/data.json returns backend data"
+[test.request]
+url = "http://127.0.0.1:8080/api/data.json"
+[test.expect]
+status = 200
+body_contains = "message"
+
+[[test]]
+name = "GET /nonexistent returns 404"
+[test.request]
+url = "http://127.0.0.1:8080/nonexistent-path-xyz"
+[test.expect]
+status = 404
+
+[hooks]
+setup = "hooks/setup.sh"

@@ -1,0 +1,304 @@
+/// Process and service lifecycle management.
+///
+/// Handles starting/stopping Harmony, background services (local processes and Docker
+/// containers), and ensures cleanup happens even on panic or early exit via RAII guards.
+use std::path::Path;
+use std::process::Stdio;
+use anyhow::{Context, Result};
+use tokio::process::{Child, Command};
+
+use crate::config::ServiceConfig;
+
+/// A running child process. Kills the process on drop.
+pub struct ManagedProcess {
+    pub name: String,
+    child: Option<Child>,
+}
+
+impl ManagedProcess {
+    pub async fn spawn(name: &str, cmd: &mut Command) -> Result<Self> {
+        let child = cmd
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .with_context(|| format!("Failed to start process '{}'", name))?;
+        Ok(Self {
+            name: name.to_string(),
+            child: Some(child),
+        })
+    }
+
+    pub async fn spawn_with_log(name: &str, log_path: &Path, cmd: &mut Command) -> Result<Self> {
+        let log_file = std::fs::File::create(log_path)
+            .with_context(|| format!("Failed to create log file for '{}'", name))?;
+        let stderr_file = log_file.try_clone()?;
+        let child = cmd
+            .stdout(log_file)
+            .stderr(stderr_file)
+            .kill_on_drop(true)
+            .spawn()
+            .with_context(|| format!("Failed to start process '{}'", name))?;
+        Ok(Self {
+            name: name.to_string(),
+            child: Some(child),
+        })
+    }
+
+    pub fn id(&self) -> Option<u32> {
+        self.child.as_ref().and_then(|c| c.id())
+    }
+}
+
+impl Drop for ManagedProcess {
+    fn drop(&mut self) {
+        // kill_on_drop(true) handles this, but we also try a graceful SIGTERM first.
+        if let Some(child) = self.child.take() {
+            #[cfg(unix)]
+            {
+                if let Some(pid) = child.id() {
+                    unsafe {
+                        libc::kill(pid as i32, libc::SIGTERM);
+                    }
+                }
+            }
+            // kill_on_drop ensures the process is killed when child is dropped.
+            drop(child);
+        }
+    }
+}
+
+/// A running Docker container. Stops and removes the container on drop.
+pub struct ManagedContainer {
+    pub name: String,
+    container_name: String,
+}
+
+impl ManagedContainer {
+    /// Start a Docker container. Removes any existing container with the same name first.
+    pub async fn start(
+        service_name: &str,
+        container_name: &str,
+        image: &str,
+        ports: &[String],
+        env: &std::collections::HashMap<String, String>,
+        log_path: &Path,
+    ) -> Result<Self> {
+        // Remove any stale container with this name.
+        let _ = Command::new("docker")
+            .args(["rm", "-f", container_name])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .await;
+
+        let log_file = std::fs::File::create(log_path)
+            .with_context(|| format!("Failed to create log file for Docker container '{}'", container_name))?;
+        let stderr_file = log_file.try_clone()?;
+
+        let args = vec!["run", "-d", "--name", container_name];
+        let port_args: Vec<String> = ports.iter().flat_map(|p| vec!["-p".to_string(), p.clone()]).collect();
+        let env_args: Vec<String> = env.iter().flat_map(|(k, v)| vec!["-e".to_string(), format!("{}={}", k, v)]).collect();
+
+        let mut full_args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        full_args.extend(port_args);
+        full_args.extend(env_args);
+        full_args.push(image.to_string());
+
+        let status = Command::new("docker")
+            .args(&full_args)
+            .stdout(log_file)
+            .stderr(stderr_file)
+            .status()
+            .await
+            .with_context(|| format!("Failed to run docker for '{}'", container_name))?;
+
+        if !status.success() {
+            anyhow::bail!("docker run failed for container '{}' (image: {})", container_name, image);
+        }
+
+        Ok(Self {
+            name: service_name.to_string(),
+            container_name: container_name.to_string(),
+        })
+    }
+}
+
+impl Drop for ManagedContainer {
+    fn drop(&mut self) {
+        let name = self.container_name.clone();
+        // Block the current thread until Docker cleanup completes.
+        // This prevents the next pipeline from racing to bind the same ports.
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("cleanup runtime");
+            rt.block_on(async {
+                let _ = Command::new("docker")
+                    .args(["stop", &name])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .output()
+                    .await;
+                let _ = Command::new("docker")
+                    .args(["rm", &name])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .output()
+                    .await;
+            });
+        })
+        // Join the thread — blocks until docker stop + rm complete.
+        .join()
+        .ok();
+    }
+}
+
+/// Start Harmony using the pipeline's config file.
+pub async fn start_harmony(
+    pipeline_dir: &Path,
+    config_file: &str,
+    tmp_dir: &Path,
+    harmony_bin: &str,
+) -> Result<ManagedProcess> {
+    let config_path = pipeline_dir.join(config_file);
+    if !config_path.exists() {
+        anyhow::bail!(
+            "Harmony config not found: {}",
+            config_path.display()
+        );
+    }
+
+    let log_path = tmp_dir.join("harmony.log");
+    let mut cmd = Command::new(harmony_bin);
+    cmd.arg("--config")
+        .arg(&config_path)
+        .current_dir(pipeline_dir);
+
+    ManagedProcess::spawn_with_log("harmony", &log_path, &mut cmd).await
+}
+
+/// Start a background service defined in `test.toml`.
+pub enum RunningService {
+    Process(ManagedProcess),
+    Container(ManagedContainer),
+}
+
+impl RunningService {
+    pub fn name(&self) -> &str {
+        match self {
+            RunningService::Process(p) => &p.name,
+            RunningService::Container(c) => &c.name,
+        }
+    }
+}
+
+pub async fn start_service(
+    service: &ServiceConfig,
+    pipeline_dir: &Path,
+    tmp_dir: &Path,
+) -> Result<RunningService> {
+    if let Some(image) = &service.docker_image {
+        let container_name = service
+            .docker_name
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("Service '{}' has docker_image but no docker_name", service.name))?;
+        let log_path = tmp_dir.join(format!("{}.log", service.name));
+        let container = ManagedContainer::start(
+            &service.name,
+            container_name,
+            image,
+            &service.docker_ports,
+            &service.docker_env,
+            &log_path,
+        )
+        .await?;
+        return Ok(RunningService::Container(container));
+    }
+
+    if let Some(argv) = &service.command {
+        if argv.is_empty() {
+            anyhow::bail!("Service '{}' has empty command", service.name);
+        }
+        let workdir = service
+            .workdir
+            .as_ref()
+            .map(|w| pipeline_dir.join(w))
+            .unwrap_or_else(|| pipeline_dir.to_path_buf());
+
+        // Ensure workdir exists.
+        tokio::fs::create_dir_all(&workdir).await?;
+
+        let log_path = tmp_dir.join(format!("{}.log", service.name));
+        let mut cmd = Command::new(&argv[0]);
+        cmd.args(&argv[1..])
+            .current_dir(&workdir)
+            .envs(&service.env);
+
+        let process = ManagedProcess::spawn_with_log(&service.name, &log_path, &mut cmd).await?;
+        return Ok(RunningService::Process(process));
+    }
+
+    anyhow::bail!(
+        "Service '{}' must specify one of: command, docker_image, mock",
+        service.name
+    )
+}
+
+/// Run a shell hook script and return whether it succeeded.
+pub async fn run_hook(script_path: &Path, pipeline_dir: &Path, tmp_dir: &Path) -> Result<bool> {
+    if !script_path.exists() {
+        anyhow::bail!("Hook script not found: {}", script_path.display());
+    }
+
+    let log_path = tmp_dir.join(
+        script_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("hook")
+            .to_string()
+            + "_hook.log",
+    );
+    let log_file = std::fs::File::create(&log_path)?;
+    let stderr_file = log_file.try_clone()?;
+
+    let status = Command::new("bash")
+        .arg(script_path)
+        .current_dir(pipeline_dir)
+        .env("TMP_DIR", tmp_dir)
+        .env("PIPELINE_DIR", pipeline_dir)
+        .stdout(log_file)
+        .stderr(stderr_file)
+        .status()
+        .await
+        .with_context(|| format!("Failed to run hook: {}", script_path.display()))?;
+
+    Ok(status.success())
+}
+
+/// Resolve the `harmony` binary path.
+/// Checks the HARMONY_BIN environment variable first, then `harmony` on PATH.
+pub fn resolve_harmony_bin() -> String {
+    std::env::var("HARMONY_BIN").unwrap_or_else(|_| "harmony".to_string())
+}
+
+/// Kill any process currently bound to a port (best-effort, Unix only).
+pub async fn kill_port(port: u16) {
+    #[cfg(unix)]
+    {
+        // lsof -ti :<port> returns PIDs bound to the port
+        if let Ok(output) = Command::new("lsof")
+            .args(["-ti", &format!(":{}", port)])
+            .output()
+            .await
+        {
+            let pids = String::from_utf8_lossy(&output.stdout);
+            for pid_str in pids.split_whitespace() {
+                if let Ok(pid) = pid_str.parse::<i32>() {
+                    unsafe { libc::kill(pid, libc::SIGTERM); }
+                }
+            }
+        }
+    }
+}

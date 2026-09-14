@@ -1,0 +1,47 @@
+title = "MCP to HTTP Bridge"
+
+[[service]]
+name = "backend"
+mock = "mcp-echo"
+mock_port = 8081
+
+[service.readiness]
+http = "http://127.0.0.1:8081/"
+timeout_secs = 10
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+http = "http://127.0.0.1:8090/mcp"
+timeout_secs = 30
+
+[[test]]
+name = "Basic MCP tools/call request returns 200 or 403"
+[test.request]
+url = "http://127.0.0.1:8090/mcp"
+method = "POST"
+body = '{"jsonrpc":"2.0","id":"req-001","method":"tools/call","params":{"name":"get_data","arguments":{"user_id":"12345"}}}'
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+# 403 is acceptable — the ip_allow policy may reject localhost depending on Harmony config
+status = [200, 403, 404]
+
+[[test]]
+name = "Complex MCP request returns 200 or 403"
+[test.request]
+url = "http://127.0.0.1:8090/mcp"
+method = "POST"
+body = '{"jsonrpc":"2.0","id":"req-002","method":"tools/call","params":{"name":"create_order","arguments":{"customer":"ACME"}}}'
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+status = [200, 202, 403, 404]
+
+[[test]]
+name = "GET request is rejected (policy)"
+[test.request]
+url = "http://127.0.0.1:8090/mcp"
+[test.expect]
+status = [404, 405, 403]

@@ -1,0 +1,40 @@
+title = "DICOMweb"
+
+[[service]]
+name = "orthanc"
+docker_image = "orthancteam/orthanc:latest"
+docker_name = "harmony-dicomweb-orthanc"
+docker_ports = ["4242:4242", "8042:8042"]
+[service.docker_env]
+ORTHANC__DICOM_AET = "ORTHANC"
+ORTHANC__AUTHENTICATION_ENABLED = "false"
+
+[service.readiness]
+http = "http://127.0.0.1:8042/system"
+timeout_secs = 30
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+http = "http://127.0.0.1:8087/dicomweb/studies"
+timeout_secs = 30
+
+[[test]]
+name = "QIDO-RS GET /dicomweb/studies returns 200 or 204"
+[test.request]
+url = "http://127.0.0.1:8087/dicomweb/studies"
+[test.expect]
+status = [200, 204]
+
+[[test]]
+name = "STOW-RS POST /dicomweb/studies responds"
+[test.request]
+url = "http://127.0.0.1:8087/dicomweb/studies"
+method = "POST"
+body = ""
+[test.request.headers]
+"Content-Type" = "multipart/related; type=\"application/dicom\"; boundary=boundary"
+[test.expect]
+# Empty multipart body will fail validation — any response means the endpoint is live
+status = [200, 204, 400, 409, 500]

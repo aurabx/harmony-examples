@@ -1,0 +1,255 @@
+/// Core test orchestration: load config, start services, run tests, teardown.
+use std::path::{Path, PathBuf};
+use anyhow::Result;
+
+use crate::config::TestConfig;
+use crate::http::{run_test, TestResult};
+use crate::mocks::{start_mock, MockServer};
+use crate::process::{
+    run_hook, start_harmony, start_service, RunningService, resolve_harmony_bin,
+};
+use crate::readiness::wait_ready;
+use crate::report;
+
+/// The final outcome of a pipeline test run.
+pub struct RunOutcome {
+    pub pipeline_id: String,
+    pub passed: bool,
+    pub results: Vec<TestResult>,
+    pub hook_tests_passed: Option<bool>,
+}
+
+/// Run all tests for a single pipeline.
+///
+/// `pipeline_dir` must be the absolute path to the pipeline directory.
+/// `examples_dir` is the harmony-examples root (for resolving relative paths).
+pub async fn run_pipeline(
+    pipeline_id: &str,
+    pipeline_dir: &Path,
+    _examples_dir: &Path,
+) -> Result<RunOutcome> {
+    // Load test.toml
+    let test_toml_path = pipeline_dir.join("test.toml");
+    if !test_toml_path.exists() {
+        anyhow::bail!(
+            "No test.toml found for pipeline '{}' at {}",
+            pipeline_id,
+            test_toml_path.display()
+        );
+    }
+
+    let raw = tokio::fs::read_to_string(&test_toml_path).await?;
+    let config: TestConfig = toml::from_str(&raw)
+        .map_err(|e| anyhow::anyhow!("Failed to parse test.toml for '{}': {}", pipeline_id, e))?;
+
+    let title = config.title.as_deref().unwrap_or(pipeline_id);
+    report::print_header(title, pipeline_id);
+
+    // Set up tmp dir
+    let tmp_dir = pipeline_dir.join("tmp");
+    tokio::fs::create_dir_all(&tmp_dir).await?;
+
+    // Run setup hook (before any services start)
+    if let Some(ref hooks) = config.hooks {
+        if let Some(ref setup) = hooks.setup {
+            let script_path = pipeline_dir.join(setup);
+            report::print_section("Setup hook");
+            let ok = run_hook(&script_path, pipeline_dir, &tmp_dir).await
+                .map_err(|e| anyhow::anyhow!("Setup hook failed: {}", e))?;
+            if !ok {
+                anyhow::bail!("Setup hook exited with non-zero status for '{}'", pipeline_id);
+            }
+            report::print_ok("Setup hook passed");
+        }
+    }
+
+    // Start services (backends, Docker containers, embedded mocks)
+    report::print_section("Starting services");
+    let mut running_services: Vec<RunningService> = Vec::new();
+    let mut mock_servers: Vec<MockServer> = Vec::new();
+
+    for service in &config.service {
+        report::print_status(&format!("Starting '{}'...", service.name));
+
+        // Handle embedded mock servers separately
+        if let Some(ref mock_name) = service.mock {
+            let port = service.mock_port.ok_or_else(|| {
+                anyhow::anyhow!("Service '{}' uses mock '{}' but mock_port is not set", service.name, mock_name)
+            })?;
+            let workdir = service.workdir.as_ref().map(|w| pipeline_dir.join(w));
+            let mock = start_mock(mock_name, port, workdir.as_deref()).await?;
+            report::print_ok(&format!("'{}' mock started on port {}", service.name, port));
+
+            // Wait for readiness
+            if let Some(ref probe) = service.readiness {
+                wait_ready(probe, &service.name).await?;
+            }
+
+            mock_servers.push(mock);
+            continue;
+        }
+
+        let svc = start_service(service, pipeline_dir, &tmp_dir).await
+            .map_err(|e| anyhow::anyhow!("Failed to start service '{}': {}", service.name, e))?;
+        report::print_ok(&format!("'{}' started", service.name));
+
+        // Wait for service readiness
+        if let Some(ref probe) = service.readiness {
+            report::print_status(&format!("Waiting for '{}' to be ready...", service.name));
+            wait_ready(probe, &service.name).await
+                .map_err(|e| anyhow::anyhow!("Service '{}' readiness failed: {}", service.name, e))?;
+            report::print_ok(&format!("'{}' is ready", service.name));
+        }
+
+        running_services.push(svc);
+    }
+
+    // Check that the Harmony port is free before attempting to start.
+    // If something else is already bound there the readiness probe would
+    // pass immediately against the wrong process and every test would fail.
+    check_port_free(&config.harmony.readiness)?;
+
+    // Start Harmony
+    report::print_section("Starting Harmony");
+    let harmony_bin = resolve_harmony_bin();
+    let harmony = start_harmony(
+        pipeline_dir,
+        &config.harmony.config,
+        &tmp_dir,
+        &harmony_bin,
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("Failed to start Harmony: {}", e))?;
+
+    report::print_ok(&format!("Harmony started (PID: {})", harmony.id().unwrap_or(0)));
+
+    // Wait for Harmony readiness
+    report::print_status("Waiting for Harmony to be ready...");
+    wait_ready(&config.harmony.readiness, "harmony")
+        .await
+        .map_err(|e| anyhow::anyhow!("Harmony readiness failed: {}\nCheck logs: {}", e, tmp_dir.join("harmony.log").display()))?;
+    report::print_ok("Harmony is ready");
+
+    // Run HTTP test cases
+    let mut results: Vec<TestResult> = Vec::new();
+    if !config.test.is_empty() {
+        report::print_section("Running HTTP tests");
+        for test in &config.test {
+            let result = run_test(test).await;
+            report::print_result(&result);
+            results.push(result);
+        }
+    }
+
+    // Run hook tests (DICOM, log checks, etc.)
+    let mut hook_tests_passed: Option<bool> = None;
+    if let Some(ref hooks) = config.hooks {
+        if let Some(ref tests_hook) = hooks.tests {
+            let script_path = pipeline_dir.join(tests_hook);
+            report::print_section("Running hook tests");
+            let ok = run_hook(&script_path, pipeline_dir, &tmp_dir).await
+                .unwrap_or(false);
+            if ok {
+                report::print_ok("Hook tests passed");
+            } else {
+                report::print_error("Hook tests failed");
+            }
+            hook_tests_passed = Some(ok);
+        }
+    }
+
+    // Teardown hook
+    if let Some(ref hooks) = config.hooks {
+        if let Some(ref teardown) = hooks.teardown {
+            let script_path = pipeline_dir.join(teardown);
+            let _ = run_hook(&script_path, pipeline_dir, &tmp_dir).await;
+        }
+    }
+
+    // Services, mocks, and Harmony are stopped via Drop here.
+    drop(harmony);
+    drop(running_services);
+    drop(mock_servers);
+
+    let passed = report::print_summary(pipeline_id, &results, hook_tests_passed);
+
+    Ok(RunOutcome {
+        pipeline_id: pipeline_id.to_string(),
+        passed,
+        results,
+        hook_tests_passed,
+    })
+}
+
+/// Check that the port implied by a readiness probe is not already in use.
+/// Returns an error with a clear message if something is already listening there.
+fn check_port_free(probe: &crate::config::ReadinessProbe) -> Result<()> {
+    let port = extract_port(probe);
+    let Some(port) = port else { return Ok(()) };
+
+    // Attempt a TCP connect — if it succeeds, something is already listening.
+    // This correctly detects wildcard listeners (0.0.0.0) that a bind() check
+    // on 127.0.0.1 would miss.
+    match std::net::TcpStream::connect_timeout(
+        &format!("127.0.0.1:{}", port).parse().unwrap(),
+        std::time::Duration::from_millis(200),
+    ) {
+        Ok(_) => anyhow::bail!(
+            "Port {} is already in use. Stop the conflicting process before running htest.\n\
+             You can find it with: lsof -i :{} -sTCP:LISTEN",
+            port, port
+        ),
+        Err(_) => Ok(()), // connection refused — port is free
+    }
+}
+
+/// Extract a port number from a readiness probe, if determinable.
+fn extract_port(probe: &crate::config::ReadinessProbe) -> Option<u16> {
+    // Try HTTP URL first
+    if let Some(url) = &probe.http {
+        return parse_port_from_url(url);
+    }
+    // Try TCP address ("host:port" or ":port")
+    if let Some(addr) = &probe.tcp {
+        let addr = if addr.starts_with(':') {
+            format!("127.0.0.1{}", addr)
+        } else {
+            addr.clone()
+        };
+        return addr.rsplit_once(':')
+            .and_then(|(_, p)| p.parse().ok());
+    }
+    None
+}
+
+fn parse_port_from_url(url: &str) -> Option<u16> {
+    // Minimal URL port extraction without pulling in a URL parser.
+    // Handles http://host:port/path and https://host:port/path.
+    let after_scheme = url.splitn(3, '/').nth(2)?; // "host:port/path" or "host/path"
+    let host_port = after_scheme.split('/').next()?;
+    if let Some((_, port_str)) = host_port.rsplit_once(':') {
+        return port_str.parse().ok();
+    }
+    // No explicit port — infer from scheme
+    if url.starts_with("https://") { Some(443) } else { Some(80) }
+}
+
+/// Discover all pipeline directories that have a `test.toml`.
+pub fn discover_pipelines(examples_dir: &Path) -> Vec<(String, PathBuf)> {
+    let pipelines_dir = examples_dir.join("pipelines");
+    let mut found = Vec::new();
+
+    if let Ok(entries) = std::fs::read_dir(&pipelines_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() && path.join("test.toml").exists() {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    found.push((name.to_string(), path));
+                }
+            }
+        }
+    }
+
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}

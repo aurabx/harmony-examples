@@ -262,6 +262,34 @@
     "file": "dicom-scp/pipelines/dicom-scp.toml",
     "type": "pipeline"
   },
+  "streaming-dicom": {
+    "name": "Streaming DICOM Bridge",
+    "shortDescription": "Retrieve DICOM through two Harmony proxies over NDJSON",
+    "description": "A DICOM client sends C-GET to Harmony A. Harmony A forwards the query over HTTP to Harmony B. Harmony B retrieves the study from a PACS and streams each instance back as NDJSON, and Harmony A returns the instances to the client.",
+    "tags": [
+      "Healthcare",
+      "DICOM",
+      "HTTP"
+    ],
+    "useCases": [
+      {
+        "title": "Remote PACS Access",
+        "description": "Retrieve studies from a PACS on another network through a Harmony proxy"
+      },
+      {
+        "title": "Proxy-to-Proxy Streaming",
+        "description": "Stream DICOM instances between Harmony instances over HTTP"
+      }
+    ],
+    "prerequisites": [
+      "DICOM Service",
+      "NightOwl",
+      "DCMTK"
+    ],
+    "directory": "streaming-dicom",
+    "file": "streaming-dicom/config-a/pipelines/sender.toml",
+    "type": "pipeline"
+  },
   "dicomweb-dicom": {
     "name": "DICOMweb to DICOM",
     "shortDescription": "Web-based DICOM services",
