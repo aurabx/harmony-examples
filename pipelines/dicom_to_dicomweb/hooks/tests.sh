@@ -25,9 +25,6 @@ else
 fi
 
 if command -v echoscu &>/dev/null; then
-    # Record log count before
-    LOG_BEFORE=$(wc -l < "$TMP_DIR/_htest_log.txt" 2>/dev/null || echo 0)
-
     echo "Test: C-FIND (DICOM → DICOMweb bridge)"
     findscu -v -aec HARMONY_SCP -S 127.0.0.1 $HARMONY_DICOM_PORT -k "0020,000D=1.2.3.4.5.6.7" > /dev/null 2>&1 || true
     sleep 1
