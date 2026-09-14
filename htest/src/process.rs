@@ -2,7 +2,7 @@
 ///
 /// Handles starting/stopping Harmony, background services (local processes and Docker
 /// containers), and ensures cleanup happens even on panic or early exit via RAII guards.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use anyhow::{Context, Result};
@@ -295,10 +295,87 @@ pub async fn run_hook(script_path: &Path, pipeline_dir: &Path, tmp_dir: &Path) -
     Ok(status.success())
 }
 
-/// Resolve the `harmony` binary path.
-/// Checks the HARMONY_BIN environment variable first, then `harmony` on PATH.
-pub fn resolve_harmony_bin() -> String {
-    std::env::var("HARMONY_BIN").unwrap_or_else(|_| "harmony".to_string())
+/// Resolve the `harmony` binary to test against.
+///
+/// If `HARMONY_BIN` is set it is used verbatim and nothing is built — an explicit
+/// escape hatch for CI or a prebuilt binary. Otherwise harmony-proxy is built
+/// fresh (debug) and the freshly built binary is returned, so tests never run
+/// against a stale installed binary (AURA-2392).
+///
+/// `examples_dir` is the harmony-examples root; harmony-proxy is expected as its
+/// sibling, overridable via `HARMONY_PROXY_DIR`.
+pub async fn resolve_harmony_bin(examples_dir: &Path) -> Result<String> {
+    if let Ok(explicit) = std::env::var("HARMONY_BIN") {
+        return Ok(explicit);
+    }
+    let proxy_dir = harmony_proxy_dir(examples_dir)?;
+    let bin = build_harmony(&proxy_dir).await?;
+    Ok(bin.to_string_lossy().into_owned())
+}
+
+/// Locate the harmony-proxy source directory.
+///
+/// Honours `HARMONY_PROXY_DIR` if set, otherwise defaults to a sibling of the
+/// examples directory (`<examples_dir>/../harmony-proxy`).
+fn harmony_proxy_dir(examples_dir: &Path) -> Result<PathBuf> {
+    if let Ok(dir) = std::env::var("HARMONY_PROXY_DIR") {
+        let path = PathBuf::from(dir);
+        if !path.is_dir() {
+            anyhow::bail!("HARMONY_PROXY_DIR '{}' is not a directory", path.display());
+        }
+        return Ok(path);
+    }
+
+    let candidate = examples_dir
+        .parent()
+        .map(|p| p.join("harmony-proxy"))
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "Cannot derive harmony-proxy directory from examples dir '{}'",
+                examples_dir.display()
+            )
+        })?;
+
+    if !candidate.is_dir() {
+        anyhow::bail!(
+            "harmony-proxy not found at '{}'. Set HARMONY_PROXY_DIR to its path, \
+             or HARMONY_BIN to a prebuilt binary.",
+            candidate.display()
+        );
+    }
+    Ok(candidate)
+}
+
+/// Build harmony-proxy (debug profile) and return the path to the built binary.
+///
+/// cargo is incremental, so this is a no-op when nothing changed. Build output is
+/// inherited so progress and errors are visible. Fails loudly if the build fails
+/// or the binary is missing afterward.
+pub async fn build_harmony(proxy_dir: &Path) -> Result<PathBuf> {
+    let status = Command::new("cargo")
+        .arg("build")
+        .current_dir(proxy_dir)
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
+        .await
+        .with_context(|| format!("Failed to run cargo build in '{}'", proxy_dir.display()))?;
+
+    if !status.success() {
+        anyhow::bail!(
+            "cargo build failed for harmony-proxy in '{}'",
+            proxy_dir.display()
+        );
+    }
+
+    let bin = proxy_dir.join("target").join("debug").join("harmony");
+    if !bin.exists() {
+        anyhow::bail!(
+            "harmony binary not found after build: {}",
+            bin.display()
+        );
+    }
+    Ok(bin)
 }
 
 /// Poll until no process holds a LISTEN socket on `port`, or `timeout` elapses.
