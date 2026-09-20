@@ -20,7 +20,7 @@ interface = "wg0"
 
 [network.http_net.http]
 bind_address = "127.0.0.1"
-bind_port = 8090
+bind_port = 11490
 
 # Logging
 [logging]
@@ -51,9 +51,10 @@ module = ""
 [middleware_types.policies]
 module = ""
 
-# Target definition for HTTP backend
+# Target definition for HTTP backend. Port sits inside the pipeline's
+# port_block (11400-11499) and matches the mock service in test.toml.
 [targets.http_backend]
 connection.host = "127.0.0.1"
-connection.port = 8081
+connection.port = 11481
 connection.protocol = "http"
 timeout_secs = 60

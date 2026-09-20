@@ -1015,6 +1015,7 @@
     "directory": "mcp-to-http",
     "file": "mcp-to-http/pipelines/mcp-to-http.toml",
     "type": "pipeline",
-    "featured": true
+    "featured": true,
+    "port_block": { "start": 11400, "end": 11499 }
   }
 }
