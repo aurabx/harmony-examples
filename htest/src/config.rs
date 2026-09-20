@@ -216,7 +216,12 @@ impl TryFrom<ServiceConfigRaw> for ServiceConfig {
 }
 
 /// A single HTTP test case.
+///
+/// The `try_from` shim validates fields whose correctness depends on the
+/// containing test (regex compilation errors are reported against
+/// `expect.body_matches` with the test name in the message).
 #[derive(Debug, Deserialize)]
+#[serde(try_from = "TestCaseRaw")]
 pub struct TestCase {
     /// Human-readable test name shown in output.
     pub name: String,
@@ -226,6 +231,38 @@ pub struct TestCase {
 
     /// Expected outcomes. All specified conditions must pass.
     pub expect: ExpectConfig,
+}
+
+/// Wire-shape mirror of `TestCase` used only for deserialization.
+#[derive(Debug, Deserialize)]
+struct TestCaseRaw {
+    name: String,
+    request: RequestConfig,
+    expect: ExpectConfig,
+}
+
+impl TryFrom<TestCaseRaw> for TestCase {
+    type Error = String;
+
+    fn try_from(raw: TestCaseRaw) -> Result<Self, Self::Error> {
+        // Compile-check any body_matches regex at parse time so a broken
+        // pattern is reported once against the test that owns it, not per
+        // request. The compiled value is discarded; http.rs recompiles on
+        // demand — a validated pattern is guaranteed to compile again.
+        if let Some(pattern) = raw.expect.body_matches.as_deref() {
+            regex::Regex::new(pattern).map_err(|e| {
+                format!(
+                    "test '{}': invalid body_matches regex {:?}: {}",
+                    raw.name, pattern, e
+                )
+            })?;
+        }
+        Ok(TestCase {
+            name: raw.name,
+            request: raw.request,
+            expect: raw.expect,
+        })
+    }
 }
 
 /// HTTP request configuration for a test case.
@@ -276,6 +313,19 @@ pub struct ExpectConfig {
 
     /// Response header that must be present.
     pub header_present: Option<String>,
+
+    /// Regex the response body must match anywhere.
+    ///
+    /// Validated for compilation at parse time (see `TestCase` try_from) so
+    /// broken patterns fail loading rather than every request.
+    pub body_matches: Option<String>,
+
+    /// Response headers whose values must each contain the given substring.
+    ///
+    /// The check is case-sensitive on the value, uses the first value when
+    /// a header has multiple values, and treats a missing header as failure.
+    #[serde(default)]
+    pub header_contains: HashMap<String, String>,
 }
 
 /// Accepts either a single status code or a list.
@@ -483,6 +533,67 @@ docker_args = ["--memory", "512m"]
         let msg = err.to_string();
         assert!(msg.contains("docker_args"), "unexpected error: {}", msg);
         assert!(msg.contains("without docker_image"), "unexpected error: {}", msg);
+    }
+
+    #[test]
+    fn parses_body_matches_regex() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[test]]
+name = "regex-ok"
+request = { url = "http://127.0.0.1:8080/x" }
+expect = { body_matches = "foo(bar)?" }
+"#;
+        let cfg = parse(src).expect("parse should succeed");
+        assert_eq!(cfg.test.len(), 1);
+        assert_eq!(
+            cfg.test[0].expect.body_matches.as_deref(),
+            Some("foo(bar)?")
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_body_matches_regex_with_test_name() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[test]]
+name = "regex-broken"
+request = { url = "http://127.0.0.1:8080/x" }
+expect = { body_matches = "[" }
+"#;
+        let err = parse(src).expect_err("invalid regex must fail parsing");
+        let msg = err.to_string();
+        assert!(msg.contains("regex-broken"), "error should name the test: {}", msg);
+        assert!(msg.contains("body_matches"), "error should name the field: {}", msg);
+    }
+
+    #[test]
+    fn parses_header_contains_map() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[test]]
+name = "hdr-contains"
+request = { url = "http://127.0.0.1:8080/x" }
+expect = { header_contains = { "X-Foo" = "bar" } }
+"#;
+        let cfg = parse(src).expect("parse should succeed");
+        let hc = &cfg.test[0].expect.header_contains;
+        assert_eq!(hc.get("X-Foo").map(String::as_str), Some("bar"));
     }
 
     #[test]

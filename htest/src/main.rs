@@ -50,6 +50,11 @@ enum Commands {
         /// Continue after a pipeline failure when running --all.
         #[arg(long)]
         keep_going: bool,
+
+        /// Reject any test whose `status` list mixes a 2xx with a 4xx or 5xx.
+        /// Validation happens before any service starts.
+        #[arg(long)]
+        strict: bool,
     },
 
     /// List all pipelines that have a test.toml.
@@ -82,14 +87,14 @@ async fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
 
-        Commands::Run { pipeline_id, all, keep_going } => {
+        Commands::Run { pipeline_id, all, keep_going, strict } => {
             if all {
                 // Always continue past failures when running all — the batch summary
                 // shows the full picture. --keep-going has no effect here.
                 let _ = keep_going;
-                run_all(&examples_dir).await
+                run_all(&examples_dir, strict).await
             } else if let Some(id) = pipeline_id {
-                run_one(&id, &examples_dir).await
+                run_one(&id, &examples_dir, strict).await
             } else {
                 eprintln!("{} Provide a pipeline ID or --all", "error:".red().bold());
                 ExitCode::FAILURE
@@ -98,7 +103,7 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run_one(pipeline_id: &str, examples_dir: &Path) -> ExitCode {
+async fn run_one(pipeline_id: &str, examples_dir: &Path, strict: bool) -> ExitCode {
     let pipeline_dir = examples_dir.join("pipelines").join(pipeline_id);
     if !pipeline_dir.exists() {
         eprintln!(
@@ -117,7 +122,7 @@ async fn run_one(pipeline_id: &str, examples_dir: &Path) -> ExitCode {
         }
     };
 
-    match runner::run_pipeline(pipeline_id, &pipeline_dir, examples_dir, &harmony_bin).await {
+    match runner::run_pipeline(pipeline_id, &pipeline_dir, examples_dir, &harmony_bin, strict).await {
         Ok(outcome) => {
             if outcome.passed {
                 ExitCode::SUCCESS
@@ -132,7 +137,7 @@ async fn run_one(pipeline_id: &str, examples_dir: &Path) -> ExitCode {
     }
 }
 
-async fn run_all(examples_dir: &Path) -> ExitCode {
+async fn run_all(examples_dir: &Path, strict: bool) -> ExitCode {
     let pipelines = runner::discover_pipelines(examples_dir);
 
     if pipelines.is_empty() {
@@ -156,7 +161,7 @@ async fn run_all(examples_dir: &Path) -> ExitCode {
     let owned: Vec<(String, PathBuf)> = pipelines;
 
     for (id, dir) in &owned {
-        match runner::run_pipeline(id, dir, examples_dir, &harmony_bin).await {
+        match runner::run_pipeline(id, dir, examples_dir, &harmony_bin, strict).await {
             Ok(outcome) => {
                 batch_results.push((id.as_str(), outcome.passed));
                 if !outcome.passed {

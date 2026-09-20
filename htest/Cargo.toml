@@ -41,6 +41,9 @@ uuid = { version = "1", features = ["v4"] }
 # MIME type guessing
 mime_guess = "2"
 
+# Regex matching for [test.expect] body_matches
+regex = "1"
+
 # Unix process signals
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

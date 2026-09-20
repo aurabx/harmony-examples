@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use anyhow::Result;
 
-use crate::config::TestConfig;
+use crate::config::{StatusExpect, TestConfig};
 use crate::http::{run_test, TestResult};
 use crate::mocks::{start_mock, MockServer};
 use crate::process::{
@@ -30,6 +30,7 @@ pub async fn run_pipeline(
     pipeline_dir: &Path,
     _examples_dir: &Path,
     harmony_bin: &str,
+    strict: bool,
 ) -> Result<RunOutcome> {
     // Load test.toml
     let test_toml_path = pipeline_dir.join("test.toml");
@@ -47,6 +48,15 @@ pub async fn run_pipeline(
 
     let title = config.title.as_deref().unwrap_or(pipeline_id);
     report::print_header(title, pipeline_id);
+
+    // Strict mode: reject mixed 2xx / 4xx-5xx status lists BEFORE any service
+    // or Harmony process is spawned. Failing here leaves no processes to clean
+    // up and no listeners to unbind.
+    if strict {
+        if let Err(msg) = validate_strict(&config) {
+            anyhow::bail!(msg);
+        }
+    }
 
     // Set up tmp dir
     let tmp_dir = pipeline_dir.join("tmp");
@@ -254,6 +264,28 @@ fn parse_port_from_url(url: &str) -> Option<u16> {
     if url.starts_with("https://") { Some(443) } else { Some(80) }
 }
 
+/// Reject any test whose `status` list mixes a 2xx (200..=299) code with any
+/// 4xx or 5xx code. Under `--strict`, this runs before any service starts so
+/// the pipeline never spawns Harmony for a test the user has already told us
+/// is contradictory.
+///
+/// Pure: takes a parsed `TestConfig`, returns a fixed-format error string.
+pub fn validate_strict(config: &TestConfig) -> Result<(), String> {
+    for test in &config.test {
+        if let StatusExpect::Many(codes) = &test.expect.status {
+            let has_2xx = codes.iter().any(|c| (200..=299).contains(c));
+            let has_4xx_5xx = codes.iter().any(|c| (400..=599).contains(c));
+            if has_2xx && has_4xx_5xx {
+                return Err(format!(
+                    "strict: mixed 2xx and 4xx/5xx status list in test '{}'",
+                    test.name
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Discover all pipeline directories that have a `test.toml`.
 pub fn discover_pipelines(examples_dir: &Path) -> Vec<(String, PathBuf)> {
     let pipelines_dir = examples_dir.join("pipelines");
@@ -272,4 +304,89 @@ pub fn discover_pipelines(examples_dir: &Path) -> Vec<(String, PathBuf)> {
 
     found.sort_by(|a, b| a.0.cmp(&b.0));
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(src: &str) -> TestConfig {
+        toml::from_str::<TestConfig>(src).expect("parse should succeed")
+    }
+
+    #[test]
+    fn validate_strict_rejects_mixed_status_list() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[test]]
+name = "mixed"
+request = { url = "http://127.0.0.1:8080/x" }
+expect = { status = [200, 404] }
+"#;
+        let cfg = parse(src);
+        let err = validate_strict(&cfg).expect_err("mixed status list must fail strict");
+        assert_eq!(
+            err,
+            "strict: mixed 2xx and 4xx/5xx status list in test 'mixed'"
+        );
+    }
+
+    #[test]
+    fn validate_strict_accepts_all_2xx() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[test]]
+name = "ok"
+request = { url = "http://127.0.0.1:8080/x" }
+expect = { status = [200, 201, 204] }
+"#;
+        let cfg = parse(src);
+        assert!(validate_strict(&cfg).is_ok());
+    }
+
+    #[test]
+    fn validate_strict_accepts_single_status() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[test]]
+name = "single"
+request = { url = "http://127.0.0.1:8080/x" }
+expect = { status = 404 }
+"#;
+        let cfg = parse(src);
+        assert!(validate_strict(&cfg).is_ok());
+    }
+
+    #[test]
+    fn validate_strict_accepts_only_error_codes() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[test]]
+name = "errs"
+request = { url = "http://127.0.0.1:8080/x" }
+expect = { status = [404, 500] }
+"#;
+        let cfg = parse(src);
+        assert!(validate_strict(&cfg).is_ok());
+    }
 }
