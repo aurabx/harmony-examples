@@ -1,62 +1,68 @@
-#!/bin/bash
-# DICOM to DICOMweb bridge tests (DCMTK optional)
-HARMONY_DICOM_PORT=11112
-MOCK_PORT=8042
-PASS=0
-FAIL=0
+#!/usr/bin/env bash
+# DICOM to DICOMweb bridge tests.
+#
+# The embedded dicomweb mock records requests in an in-memory log accessible
+# via GET /_htest/log. Harmony is up before this hook runs; the mock is
+# started as a service in test.toml.
+set -uo pipefail
 
-pass() { echo "  ✓ $1"; PASS=$((PASS+1)); }
-fail() { echo "  ✗ $1"; FAIL=$((FAIL+1)); }
-skip() { echo "  ⚠ $1 (skipped)"; }
+source "$HTEST_LIB"
 
-# Check DICOM SCP is listening
-if nc -z 127.0.0.1 $HARMONY_DICOM_PORT 2>/dev/null; then
-    pass "DICOM SCP port $HARMONY_DICOM_PORT is listening"
-else
+HARMONY_DICOM_PORT=12212
+MOCK_PORT=12242
+
+require_tools nc curl
+
+FAILED=0
+report_fail() { printf 'FAIL: %s\n' "$*" >&2; FAILED=1; }
+
+# Harmony must be listening on the DIMSE port. htest already gates on
+# readiness, so this is a belt-and-braces check.
+if ! nc -z 127.0.0.1 "$HARMONY_DICOM_PORT" 2>/dev/null; then
     fail "DICOM SCP port $HARMONY_DICOM_PORT is not listening"
 fi
+pass "DICOM SCP port $HARMONY_DICOM_PORT is listening"
 
-# Check DICOMweb backend is accessible
+# DICOMweb backend must answer /dicom-web/studies. 200 or 204 are both OK for
+# an empty backing store.
 HTTP_CODE=$(curl -s -w "%{http_code}" -o /dev/null "http://127.0.0.1:$MOCK_PORT/dicom-web/studies")
-if [ "$HTTP_CODE" = "200" ] || [ "$HTTP_CODE" = "204" ]; then
-    pass "DICOMweb backend accessible (HTTP $HTTP_CODE)"
-else
+if [ "$HTTP_CODE" != "200" ] && [ "$HTTP_CODE" != "204" ]; then
     fail "DICOMweb backend not accessible (HTTP $HTTP_CODE)"
 fi
+pass "DICOMweb backend accessible (HTTP $HTTP_CODE)"
 
-if command -v echoscu &>/dev/null; then
-    echo "Test: C-FIND (DICOM → DICOMweb bridge)"
-    findscu -v -aec HARMONY_SCP -S 127.0.0.1 $HARMONY_DICOM_PORT -k "0020,000D=1.2.3.4.5.6.7" > /dev/null 2>&1 || true
+# C-FIND → DICOMweb GET bridge.
+if command -v findscu >/dev/null 2>&1; then
+    findscu -v -aec HARMONY_SCP -S 127.0.0.1 "$HARMONY_DICOM_PORT" \
+        -k "0020,000D=1.2.3.4.5.6.7" > /dev/null 2>&1 || true
     sleep 1
-
-    # Check mock received a DICOMweb GET
     LOG=$(curl -s "http://127.0.0.1:$MOCK_PORT/_htest/log")
-    if echo "$LOG" | grep -q "DICOMweb GET"; then
+    if printf '%s' "$LOG" | grep -q "DICOMweb GET"; then
         pass "DICOM C-FIND bridged to DICOMweb GET"
     else
-        fail "No DICOMweb GET recorded (C-FIND may not have been bridged)"
+        report_fail "No DICOMweb GET recorded (C-FIND may not have been bridged)"
     fi
 else
-    skip "C-FIND bridge test (echoscu/findscu not available)"
+    printf 'SKIP: C-FIND bridge test (findscu not available)\n'
 fi
 
-if command -v storescu &>/dev/null; then
+# C-STORE → DICOMweb STOW-RS bridge.
+if command -v storescu >/dev/null 2>&1; then
     DICOM_FILE=$(find "$PIPELINE_DIR/../../samples" -name "*.dcm" -type f 2>/dev/null | head -1)
     if [ -n "$DICOM_FILE" ]; then
-        echo "Test: C-STORE (DICOM → DICOMweb STOW-RS bridge)"
-        storescu -aec HARMONY_SCP 127.0.0.1 $HARMONY_DICOM_PORT "$DICOM_FILE" > /dev/null 2>&1 || true
+        storescu -aec HARMONY_SCP 127.0.0.1 "$HARMONY_DICOM_PORT" "$DICOM_FILE" > /dev/null 2>&1 || true
         sleep 1
         LOG=$(curl -s "http://127.0.0.1:$MOCK_PORT/_htest/log")
-        if echo "$LOG" | grep -q "DICOMweb POST"; then
+        if printf '%s' "$LOG" | grep -q "DICOMweb POST"; then
             pass "DICOM C-STORE bridged to DICOMweb STOW-RS"
         else
-            fail "No DICOMweb POST recorded"
+            report_fail "No DICOMweb POST recorded"
         fi
     else
-        skip "C-STORE bridge test (no sample DICOM files)"
+        printf 'SKIP: C-STORE bridge test (no sample DICOM files)\n'
     fi
+else
+    printf 'SKIP: C-STORE bridge test (storescu not available)\n'
 fi
 
-echo ""
-echo "Results: $PASS passed, $FAIL failed"
-[ $FAIL -eq 0 ]
+exit "$FAILED"

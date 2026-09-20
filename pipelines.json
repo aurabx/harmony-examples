@@ -661,7 +661,8 @@
     ],
     "directory": "dicom_to_dicomweb",
     "file": "dicom_to_dicomweb/pipelines/bridge.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 12200, "end": 12299 }
   },
   "ucp-checkout": {
     "name": "UCP Checkout",
