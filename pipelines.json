@@ -926,7 +926,8 @@
     ],
     "directory": "fhir-to-legacy",
     "file": "fhir-to-legacy/pipelines/fhir-to-legacy.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 12600, "end": 12699 }
   },
   "legacy-to-fhir": {
     "name": "Legacy HTTP to FHIR",
