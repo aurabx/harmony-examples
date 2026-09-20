@@ -45,7 +45,7 @@ None - this example uses the public Firely FHIR test server (https://server.fire
 ## Configuration
 
 - **Proxy ID**: `harmony-fhir`
-- **HTTP Listener**: `127.0.0.1:8081`
+- **HTTP Listener**: `127.0.0.1:12500`
 - **Endpoint Path**: `/fhir`
 - **Backend**: `https://server.fire.ly` (Firely public test server)
 - **Authentication**: Basic auth (username: `test_user`, password: `test_password`)
@@ -59,7 +59,7 @@ None - this example uses the public Firely FHIR test server (https://server.fire
    cargo run -- --config examples/fhir/config.toml
    ```
 
-2. The service will start and bind to `127.0.0.1:8081`
+2. The service will start and bind to `127.0.0.1:12500`
 
 ## Testing
 
@@ -67,7 +67,7 @@ None - this example uses the public Firely FHIR test server (https://server.fire
 
 ```bash
 # Search for patients (returns first 10 results)
-curl http://127.0.0.1:8081/fhir/Patient?_count=10 \
+curl http://127.0.0.1:12500/fhir/Patient?_count=10 \
   -u test_user:test_password \
   -H "Accept: application/fhir+json"
 ```
@@ -76,7 +76,7 @@ curl http://127.0.0.1:8081/fhir/Patient?_count=10 \
 
 ```bash
 # Get a specific patient by ID
-curl -v http://127.0.0.1:8081/fhir/Patient/98eed96b-a738-49d4-b8b6-f5b9008a45ec \
+curl -v http://127.0.0.1:12500/fhir/Patient/98eed96b-a738-49d4-b8b6-f5b9008a45ec \
   -u test_user:test_password \
   -H "Accept: application/fhir+json"
 ```
@@ -85,7 +85,7 @@ curl -v http://127.0.0.1:8081/fhir/Patient/98eed96b-a738-49d4-b8b6-f5b9008a45ec 
 
 ```bash
 # Get the first 5 patients
-curl -v http://127.0.0.1:8081/fhir/Patient?_count=5 \
+curl -v http://127.0.0.1:12500/fhir/Patient?_count=5 \
   -u test_user:test_password \
   -H "Accept: application/fhir+json"
 ```
@@ -94,7 +94,7 @@ curl -v http://127.0.0.1:8081/fhir/Patient?_count=5 \
 
 ```bash
 # This should return 401 Unauthorized
-curl -v http://127.0.0.1:8081/fhir/Patient \
+curl -v http://127.0.0.1:12500/fhir/Patient \
   -H "Accept: application/fhir+json"
 ```
 

@@ -356,7 +356,8 @@
     ],
     "directory": "fhir",
     "file": "fhir/pipelines/fhir.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 12500, "end": 12599 }
   },
   "fhir-dicom": {
     "name": "FHIR to DICOM Integration",

@@ -5,20 +5,20 @@ config = "config.toml"
 
 [harmony.readiness]
 # Any response (including 401) means Harmony is listening
-http = "http://127.0.0.1:8081/fhir/Patient"
+http = "http://127.0.0.1:12500/fhir/Patient"
 timeout_secs = 30
 
 [[test]]
 name = "Unauthenticated request returns 401 or 403"
 [test.request]
-url = "http://127.0.0.1:8081/fhir/Patient"
+url = "http://127.0.0.1:12500/fhir/Patient"
 [test.expect]
 status = [401, 403]
 
 [[test]]
 name = "Authenticated GET /fhir/Patient returns 200"
 [test.request]
-url = "http://127.0.0.1:8081/fhir/Patient"
+url = "http://127.0.0.1:12500/fhir/Patient"
 basic_auth = "test_user:test_password"
 [test.expect]
 status = 200
@@ -26,7 +26,7 @@ status = 200
 [[test]]
 name = "POST FHIR Patient resource returns 200 or 201"
 [test.request]
-url = "http://127.0.0.1:8081/fhir/Patient"
+url = "http://127.0.0.1:12500/fhir/Patient"
 method = "POST"
 basic_auth = "test_user:test_password"
 body = '{"resourceType":"Patient","id":"example","name":[{"family":"Smith","given":["John"]}]}'
@@ -38,7 +38,7 @@ status = [200, 201]
 [[test]]
 name = "Wrong credentials return 401 or 403"
 [test.request]
-url = "http://127.0.0.1:8081/fhir/Patient"
+url = "http://127.0.0.1:12500/fhir/Patient"
 basic_auth = "wrong_user:wrong_pass"
 [test.expect]
 status = [401, 403]
