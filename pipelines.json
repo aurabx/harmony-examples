@@ -323,7 +323,8 @@
     ],
     "directory": "dicomweb",
     "file": "dicomweb/pipelines/dicomweb.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 11500, "end": 11599 }
   },
   "fhir": {
     "name": "FHIR Integration",
