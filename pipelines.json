@@ -27,7 +27,8 @@
     "directory": "basic-echo",
     "file": "basic-echo/pipelines/basic-echo.toml",
     "type": "pipeline",
-    "hidden": true
+    "hidden": true,
+    "port_block": { "start": 8080, "end": 8099 }
   },
   "http-external": {
     "name": "External API Gateway",
@@ -260,7 +261,8 @@
     ],
     "directory": "dicom-scp",
     "file": "dicom-scp/pipelines/dicom-scp.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 11100, "end": 11199 }
   },
   "streaming-dicom": {
     "name": "Streaming DICOM Bridge",

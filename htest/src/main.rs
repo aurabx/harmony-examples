@@ -14,6 +14,7 @@
 
 mod config;
 mod http;
+mod lint;
 mod mocks;
 mod process;
 mod readiness;
@@ -59,6 +60,13 @@ enum Commands {
 
     /// List all pipelines that have a test.toml.
     List,
+
+    /// Statically lint pipelines.json + every test.toml for host-port conflicts.
+    ///
+    /// Exits 1 when two examples bind the same host port, 0 otherwise.
+    /// Warnings (missing `port_block`, port outside declared block) print but
+    /// do not affect the exit code.
+    Lint,
 }
 
 #[tokio::main]
@@ -86,6 +94,8 @@ async fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+
+        Commands::Lint => run_lint(&examples_dir),
 
         Commands::Run { pipeline_id, all, keep_going, strict } => {
             if all {
@@ -199,6 +209,86 @@ async fn run_all(examples_dir: &Path, strict: bool) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+/// Run `htest lint` — static, no processes spawned.
+///
+/// Reads `pipelines.json` and every discovered `pipelines/<id>/test.toml`,
+/// collects host-facing ports, and prints findings. Exit code semantics:
+///   * 0 — no duplicate host ports across examples.
+///   * 1 — one or more `DuplicatePort` findings. Warnings alone never fail.
+fn run_lint(examples_dir: &Path) -> ExitCode {
+    let pipelines_json = examples_dir.join("pipelines.json");
+    let registry = match lint::read_registry(&pipelines_json) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("{} {}", "error:".red().bold(), e);
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let mut inputs: Vec<lint::ExampleInput> = Vec::new();
+    for (id, entry) in &registry {
+        let dir = examples_dir.join("pipelines").join(&entry.directory);
+        match lint::load_example(id, &dir, entry.port_block) {
+            Ok(Some(input)) => inputs.push(input),
+            Ok(None) => continue, // no test.toml — out of scope for the lint
+            Err(e) => {
+                eprintln!("{} {}", "error:".red().bold(), e);
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    let findings = lint::run_lint(&inputs);
+
+    let mut errors = 0usize;
+    let mut warnings = 0usize;
+
+    for finding in &findings {
+        match finding {
+            lint::Finding::DuplicatePort { port, example_a, example_b } => {
+                errors += 1;
+                eprintln!(
+                    "{} port {} bound by both '{}' and '{}'",
+                    "error:".red().bold(),
+                    port,
+                    example_a,
+                    example_b
+                );
+            }
+            lint::Finding::PortOutsideBlock { example_id, port, block } => {
+                warnings += 1;
+                eprintln!(
+                    "{} '{}' binds port {} outside declared block {}-{}",
+                    "warn:".yellow().bold(),
+                    example_id,
+                    port,
+                    block.start,
+                    block.end
+                );
+            }
+            lint::Finding::NoPortBlock { example_id } => {
+                warnings += 1;
+                eprintln!(
+                    "{} '{}' has no port_block in pipelines.json",
+                    "warn:".yellow().bold(),
+                    example_id
+                );
+            }
+        }
+    }
+
+    if errors == 0 && warnings == 0 {
+        println!("{} no port conflicts across {} example(s)", "ok:".green().bold(), inputs.len());
+    } else {
+        eprintln!(
+            "\n{} errors, {} warnings across {} example(s)",
+            errors, warnings, inputs.len()
+        );
+    }
+
+    if errors > 0 { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
 /// Resolve the shared htest hook library directory.
