@@ -109,7 +109,8 @@
     ],
     "directory": "http-http",
     "file": "http-http/pipelines/http-http.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 12300, "end": 12399 }
   },
   "http3-backend": {
     "name": "HTTP to HTTP/3 Backend",
