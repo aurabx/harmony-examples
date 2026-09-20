@@ -94,12 +94,20 @@ pub struct ManagedContainer {
 
 impl ManagedContainer {
     /// Start a Docker container. Removes any existing container with the same name first.
+    ///
+    /// `volumes` entries are expected to be already resolved (relative host
+    /// paths turned absolute against the pipeline dir); each becomes a
+    /// verbatim `-v <entry>` pair. `extra_args` are inserted between the
+    /// generated flags and the image reference, each as its own argv element —
+    /// no shell interpretation.
     pub async fn start(
         service_name: &str,
         container_name: &str,
         image: &str,
         ports: &[String],
         env: &std::collections::HashMap<String, String>,
+        volumes: &[String],
+        extra_args: &[String],
         log_path: &Path,
     ) -> Result<Self> {
         // Remove any stale container with this name.
@@ -114,14 +122,7 @@ impl ManagedContainer {
             .with_context(|| format!("Failed to create log file for Docker container '{}'", container_name))?;
         let stderr_file = log_file.try_clone()?;
 
-        let args = vec!["run", "-d", "--name", container_name];
-        let port_args: Vec<String> = ports.iter().flat_map(|p| vec!["-p".to_string(), p.clone()]).collect();
-        let env_args: Vec<String> = env.iter().flat_map(|(k, v)| vec!["-e".to_string(), format!("{}={}", k, v)]).collect();
-
-        let mut full_args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-        full_args.extend(port_args);
-        full_args.extend(env_args);
-        full_args.push(image.to_string());
+        let full_args = build_docker_run_argv(container_name, image, ports, env, volumes, extra_args);
 
         let status = Command::new("docker")
             .args(&full_args)
@@ -139,6 +140,77 @@ impl ManagedContainer {
             name: service_name.to_string(),
             container_name: container_name.to_string(),
         })
+    }
+}
+
+/// Deterministic docker-run argv builder.
+///
+/// Order is fixed:
+///   run -d --name <name> -p ... -e ... -v ... <extra_args...> <image>
+///
+/// `env` is a HashMap and thus unordered; entries are sorted by key here so
+/// callers get a stable argv for a given input.
+pub(crate) fn build_docker_run_argv(
+    container_name: &str,
+    image: &str,
+    ports: &[String],
+    env: &std::collections::HashMap<String, String>,
+    volumes: &[String],
+    extra_args: &[String],
+) -> Vec<String> {
+    let mut argv: Vec<String> = vec![
+        "run".to_string(),
+        "-d".to_string(),
+        "--name".to_string(),
+        container_name.to_string(),
+    ];
+    for p in ports {
+        argv.push("-p".to_string());
+        argv.push(p.clone());
+    }
+    let mut env_pairs: Vec<(&String, &String)> = env.iter().collect();
+    env_pairs.sort_by(|a, b| a.0.cmp(b.0));
+    for (k, v) in env_pairs {
+        argv.push("-e".to_string());
+        argv.push(format!("{}={}", k, v));
+    }
+    for vol in volumes {
+        argv.push("-v".to_string());
+        argv.push(vol.clone());
+    }
+    for a in extra_args {
+        argv.push(a.clone());
+    }
+    argv.push(image.to_string());
+    argv
+}
+
+/// Resolve one `docker_volumes` entry against a pipeline directory.
+///
+/// A volume string is `host:container` or `host:container:<opts>`. Only the
+/// first component (the host path) is rewritten. Host paths starting with
+/// `/` or `~`, or Windows drive-letter prefixes (`C:\...`), pass through
+/// unchanged. Anything else is joined onto `pipeline_dir`. No shell
+/// expansion of `~` — Docker treats those verbatim, so we do too.
+pub(crate) fn resolve_volume(volume: &str, pipeline_dir: &Path) -> String {
+    // Windows drive-letter guard: a single ASCII alpha followed by ':'.
+    let mut chars = volume.chars();
+    if let (Some(c), Some(':')) = (chars.next(), chars.next()) {
+        if c.is_ascii_alphabetic() {
+            return volume.to_string();
+        }
+    }
+
+    match volume.split_once(':') {
+        Some((host, rest)) => {
+            if host.is_empty() || host.starts_with('/') || host.starts_with('~') {
+                volume.to_string()
+            } else {
+                let resolved = pipeline_dir.join(host);
+                format!("{}:{}", resolved.display(), rest)
+            }
+        }
+        None => volume.to_string(),
     }
 }
 
@@ -245,12 +317,19 @@ pub async fn start_service(
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("Service '{}' has docker_image but no docker_name", service.name))?;
         let log_path = tmp_dir.join(format!("{}.log", service.name));
+        let resolved_volumes: Vec<String> = service
+            .docker_volumes
+            .iter()
+            .map(|v| resolve_volume(v, pipeline_dir))
+            .collect();
         let container = ManagedContainer::start(
             &service.name,
             container_name,
             image,
             &service.docker_ports,
             &service.docker_env,
+            &resolved_volumes,
+            &service.docker_args,
             &log_path,
         )
         .await?;
@@ -482,5 +561,84 @@ pub async fn kill_port(port: u16) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    #[test]
+    fn docker_run_argv_order_is_stable() {
+        let mut env = HashMap::new();
+        env.insert("B".to_string(), "2".to_string());
+        env.insert("A".to_string(), "1".to_string());
+
+        let argv = build_docker_run_argv(
+            "harmony-orthanc",
+            "orthanc/orthanc",
+            &["4242:4242".to_string(), "8042:8042".to_string()],
+            &env,
+            &[
+                "/abs/host/orthanc.json:/etc/orthanc/orthanc.json:ro".to_string(),
+                "/abs/db:/var/lib/orthanc/db".to_string(),
+            ],
+            &["--memory".to_string(), "512m".to_string()],
+        );
+
+        assert_eq!(
+            argv,
+            vec![
+                "run".to_string(),
+                "-d".to_string(),
+                "--name".to_string(),
+                "harmony-orthanc".to_string(),
+                "-p".to_string(),
+                "4242:4242".to_string(),
+                "-p".to_string(),
+                "8042:8042".to_string(),
+                "-e".to_string(),
+                "A=1".to_string(),
+                "-e".to_string(),
+                "B=2".to_string(),
+                "-v".to_string(),
+                "/abs/host/orthanc.json:/etc/orthanc/orthanc.json:ro".to_string(),
+                "-v".to_string(),
+                "/abs/db:/var/lib/orthanc/db".to_string(),
+                "--memory".to_string(),
+                "512m".to_string(),
+                "orthanc/orthanc".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn resolves_relative_volume_host_against_pipeline_dir() {
+        let dir = PathBuf::from("/pipelines/orthanc");
+        let out = resolve_volume("orthanc.json:/etc/orthanc/orthanc.json:ro", &dir);
+        assert_eq!(out, "/pipelines/orthanc/orthanc.json:/etc/orthanc/orthanc.json:ro");
+    }
+
+    #[test]
+    fn passes_absolute_volume_host_through_unchanged() {
+        let dir = PathBuf::from("/pipelines/orthanc");
+        let out = resolve_volume("/tmp/db:/var/lib/orthanc/db", &dir);
+        assert_eq!(out, "/tmp/db:/var/lib/orthanc/db");
+    }
+
+    #[test]
+    fn passes_tilde_volume_host_through_unchanged() {
+        let dir = PathBuf::from("/pipelines/orthanc");
+        let out = resolve_volume("~/data:/var/lib/orthanc/db", &dir);
+        assert_eq!(out, "~/data:/var/lib/orthanc/db");
+    }
+
+    #[test]
+    fn passes_windows_drive_letter_volume_through_unchanged() {
+        let dir = PathBuf::from("/pipelines/orthanc");
+        let out = resolve_volume("C:\\host\\data:/var/lib/orthanc/db", &dir);
+        assert_eq!(out, "C:\\host\\data:/var/lib/orthanc/db");
     }
 }

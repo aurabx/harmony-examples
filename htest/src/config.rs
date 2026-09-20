@@ -101,6 +101,15 @@ pub struct ServiceConfig {
     /// Environment variables for the Docker container.
     pub docker_env: HashMap<String, String>,
 
+    /// Volume mounts for Docker in "host:container" or "host:container:ro" format.
+    /// Relative host paths are resolved against the pipeline directory at
+    /// container start time; absolute paths pass through unchanged.
+    pub docker_volumes: Vec<String>,
+
+    /// Extra flags passed to `docker run` between the generated flags and the
+    /// image reference. Each entry is one argv element; no shell interpretation.
+    pub docker_args: Vec<String>,
+
     /// Start an embedded mock server by name.
     /// Supported: "jmix", "dicomweb", "webhook", "mcp-echo", "file-server"
     pub mock: Option<String>,
@@ -134,6 +143,10 @@ struct ServiceConfigRaw {
     docker_ports: Vec<String>,
     #[serde(default)]
     docker_env: HashMap<String, String>,
+    #[serde(default)]
+    docker_volumes: Vec<String>,
+    #[serde(default)]
+    docker_args: Vec<String>,
     mock: Option<String>,
     mock_port: Option<u16>,
     harmony_config: Option<String>,
@@ -152,6 +165,26 @@ impl TryFrom<ServiceConfigRaw> for ServiceConfig {
         ];
         let set: Vec<&str> = kinds.iter().filter_map(|(k, on)| on.then_some(*k)).collect();
 
+        // docker_args and docker_volumes are only meaningful for a docker
+        // service. Reject them at parse time on any other kind (or none) so a
+        // misplaced field is a config error, not a silent no-op.
+        if raw.docker_image.is_none() {
+            let mut docker_only: Vec<&str> = Vec::new();
+            if !raw.docker_args.is_empty() {
+                docker_only.push("docker_args");
+            }
+            if !raw.docker_volumes.is_empty() {
+                docker_only.push("docker_volumes");
+            }
+            if !docker_only.is_empty() {
+                return Err(format!(
+                    "service '{}' sets {} without docker_image; these fields require a docker service",
+                    raw.name,
+                    docker_only.join(", ")
+                ));
+            }
+        }
+
         match set.len() {
             0 => Err(format!(
                 "service '{}' must specify exactly one of: command, docker_image, mock, harmony_config",
@@ -166,6 +199,8 @@ impl TryFrom<ServiceConfigRaw> for ServiceConfig {
                 docker_name: raw.docker_name,
                 docker_ports: raw.docker_ports,
                 docker_env: raw.docker_env,
+                docker_volumes: raw.docker_volumes,
+                docker_args: raw.docker_args,
                 mock: raw.mock,
                 mock_port: raw.mock_port,
                 harmony_config: raw.harmony_config,
@@ -380,6 +415,74 @@ mock_port = 9999
 "#;
         let err = parse(src).expect_err("mutual exclusion must fail parsing");
         assert!(err.to_string().contains("more than one service kind"));
+    }
+
+    #[test]
+    fn parses_docker_service_with_volumes_and_args() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[service]]
+name = "orthanc"
+docker_image = "orthanc/orthanc"
+docker_name = "harmony-orthanc"
+docker_ports = ["4242:4242", "8042:8042"]
+docker_volumes = [
+  "orthanc.json:/etc/orthanc/orthanc.json:ro",
+  "/tmp/orthanc-db:/var/lib/orthanc/db",
+]
+docker_args = ["--memory", "512m"]
+"#;
+        let cfg = parse(src).expect("parse should succeed");
+        let svc = &cfg.service[0];
+        assert_eq!(svc.docker_volumes.len(), 2);
+        assert_eq!(svc.docker_volumes[0], "orthanc.json:/etc/orthanc/orthanc.json:ro");
+        assert_eq!(svc.docker_args, vec!["--memory".to_string(), "512m".to_string()]);
+    }
+
+    #[test]
+    fn rejects_docker_volumes_without_docker_image() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[service]]
+name = "misplaced-volumes"
+command = ["/bin/true"]
+docker_volumes = ["/tmp/host:/container"]
+"#;
+        let err = parse(src).expect_err("docker_volumes without docker_image must fail");
+        let msg = err.to_string();
+        assert!(msg.contains("docker_volumes"), "unexpected error: {}", msg);
+        assert!(msg.contains("without docker_image"), "unexpected error: {}", msg);
+    }
+
+    #[test]
+    fn rejects_docker_args_without_docker_image() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[service]]
+name = "misplaced-args"
+mock = "webhook"
+mock_port = 9999
+docker_args = ["--memory", "512m"]
+"#;
+        let err = parse(src).expect_err("docker_args without docker_image must fail");
+        let msg = err.to_string();
+        assert!(msg.contains("docker_args"), "unexpected error: {}", msg);
+        assert!(msg.contains("without docker_image"), "unexpected error: {}", msg);
     }
 
     #[test]
