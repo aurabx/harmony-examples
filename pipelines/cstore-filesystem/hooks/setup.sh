@@ -1,7 +1,16 @@
-#!/bin/bash
-set -e
+#!/usr/bin/env bash
+# Setup for the C-STORE to Filesystem example.
+#
+# htest runs this hook before Harmony starts, so it prepares the sample
+# DICOM file and validates that pydicom is available. The tests hook drives
+# storescu against the running SCP.
+set -euo pipefail
 
-# Create test DICOM file
+# HTEST_LIB is exported by htest.
+source "$HTEST_LIB"
+
+require_tools python3
+
 python3 - << 'PYEOF'
 import os, sys
 try:
@@ -27,4 +36,8 @@ try:
     print("Created test.dcm")
 except ImportError:
     print("pydicom not available", file=sys.stderr)
+    sys.exit(1)
 PYEOF
+
+[ -f "$TMP_DIR/test.dcm" ] || fail "test.dcm was not produced at $TMP_DIR/test.dcm"
+pass "test.dcm fixture ready"

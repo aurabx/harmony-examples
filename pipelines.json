@@ -200,7 +200,8 @@
     ],
     "directory": "cstore-filesystem",
     "file": "cstore-filesystem/pipelines/main.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 11300, "end": 11399 }
   },
   "http-to-dicom": {
     "name": "DICOM Backend",

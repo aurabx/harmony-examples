@@ -4,7 +4,7 @@ title = "C-STORE to Filesystem"
 config = "config.toml"
 
 [harmony.readiness]
-tcp = "127.0.0.1:11112"
+tcp = "127.0.0.1:11312"
 timeout_secs = 30
 
 [hooks]
