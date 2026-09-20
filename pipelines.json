@@ -826,7 +826,8 @@
     ],
     "directory": "http-file-upload",
     "file": "http-file-upload/pipelines/upload.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 12700, "end": 12799 }
   },
   "http-with-middleware": {
     "name": "HTTP with Middleware",

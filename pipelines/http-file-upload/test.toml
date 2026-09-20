@@ -3,24 +3,24 @@ title = "HTTP File Upload"
 [[service]]
 name = "upload-target"
 mock = "file-server"
-mock_port = 8888
+mock_port = 12788
 workdir = "tmp/uploads"
 
 [service.readiness]
-http = "http://127.0.0.1:8888/"
+http = "http://127.0.0.1:12788/"
 timeout_secs = 10
 
 [harmony]
 config = "config.toml"
 
 [harmony.readiness]
-tcp = "127.0.0.1:8080"
+tcp = "127.0.0.1:12700"
 timeout_secs = 30
 
 [[test]]
 name = "POST file upload returns 200 with location"
 [test.request]
-url = "http://127.0.0.1:8080/upload"
+url = "http://127.0.0.1:12700/upload"
 method = "POST"
 body = "This is a test file content for upload demo."
 [test.request.headers]

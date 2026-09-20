@@ -67,7 +67,7 @@ Run the automated demo script:
 
 2. Upload a file using curl:
    ```bash
-   curl -X POST http://127.0.0.1:8080/upload --data-binary @path/to/your/file.txt
+   curl -X POST http://127.0.0.1:12700/upload --data-binary @path/to/your/file.txt
    ```
 
 3. Check the response. It should look like:
