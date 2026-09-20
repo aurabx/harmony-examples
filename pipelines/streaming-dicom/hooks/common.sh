@@ -1,24 +1,38 @@
-# Shared settings for the streaming-dicom hooks. Sourced by setup.sh and tests.sh.
+# Pipeline-specific constants and helpers for streaming-dicom.
+# Sourced by setup.sh and tests.sh after they source "$HTEST_LIB".
+#
+# HTEST_LIB provides pass, fail, require_tools, study_uid, wait_for_http and
+# orthanc_count. Anything below is streaming-dicom-only.
 
-# NightOwl runs on the host, outside htest. These must match config-b/pipelines/receiver.toml.
-NIGHTOWL_HOST=127.0.0.1
-NIGHTOWL_PORT=11112
-NIGHTOWL_AET=NIGHTOWL2
+# Orthanc runs as a docker service brought up by htest. Ports must match test.toml.
+ORTHANC_HOST=127.0.0.1
+ORTHANC_DIMSE_PORT=18043
+ORTHANC_HTTP_PORT=18042
+ORTHANC_AET=ORTHANC
+ORTHANC_HTTP_BASE="http://${ORTHANC_HOST}:${ORTHANC_HTTP_PORT}"
 
-# These must match config-a/pipelines/sender.toml.
+# These must match config-a/pipelines/*.toml.
 HARMONY_A_HOST=127.0.0.1
-HARMONY_A_PORT=11114
+HARMONY_A_PORT=18011
 HARMONY_A_AET=HARMONY_A
 
 CALLING_AET=TEST_SCU
 STUDY_DIR="${STUDY_DIR:-$PIPELINE_DIR/../../samples/dicom/study_1}"
 
-# study_uid FILE: print the StudyInstanceUID of a DICOM file.
-study_uid() {
+# study_uid_from_file FILE: print the StudyInstanceUID of a specific DICOM file.
+# The shared library's study_uid() returns a stable fixture UID without
+# reading disk; this one is used when a hook needs the UID that is actually
+# on the sample.
+study_uid_from_file() {
     dcmdump -M +P StudyInstanceUID "$1" | sed -E 's/.*\[([^]]*)\].*/\1/'
 }
 
-# first_study_file: print the first .dcm file in STUDY_DIR.
+# first_study_file: print the first .dcm file in STUDY_DIR (sorted).
 first_study_file() {
     find "$STUDY_DIR" -type f -iname '*.dcm' | sort | head -1
+}
+
+# count_study_files: number of .dcm files in STUDY_DIR.
+count_study_files() {
+    find "$STUDY_DIR" -type f -iname '*.dcm' | wc -l | tr -d ' '
 }

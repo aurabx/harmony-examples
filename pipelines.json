@@ -285,12 +285,13 @@
     ],
     "prerequisites": [
       "DICOM Service",
-      "NightOwl",
+      "Orthanc (via Docker)",
       "DCMTK"
     ],
     "directory": "streaming-dicom",
     "file": "streaming-dicom/config-a/pipelines/sender.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 18000, "end": 18099 }
   },
   "dicomweb-dicom": {
     "name": "DICOMweb to DICOM",

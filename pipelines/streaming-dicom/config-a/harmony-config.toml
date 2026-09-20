@@ -1,9 +1,15 @@
 schema_version = "1.2.0"
 
-# Harmony A: DICOM SCP that forwards queries to Harmony B over HTTP.
+# Harmony A: DICOM SCP gateway.
 #
-#   getscu --C-GET-->   Harmony A --HTTP POST--> Harmony B --C-GET-->     NightOwl
-#   getscu <--C-STORE-- Harmony A <--NDJSON----  Harmony B <--instances-- NightOwl
+# One DIMSE listener on port 18011 handles C-FIND, C-GET, and C-STORE from a
+# DICOM client. The DIMSE adapter multiplexes each op to its own pipeline
+# (find_pipeline, get_pipeline, store_pipeline). Each pipeline forwards to
+# Harmony B over HTTP; Harmony B talks to Orthanc.
+#
+#   client --C-FIND-->  Harmony A:18011 --HTTP /find-->  Harmony B:18020 --C-FIND-->  Orthanc
+#   client --C-GET-->   Harmony A:18011 --HTTP /get-->   Harmony B:18020 --C-GET-->   Orthanc
+#   client --C-STORE--> Harmony A:18011 --HTTP /store--> Harmony B:18020 --C-STORE--> Orthanc
 
 [proxy]
 id = "harmony-a"
@@ -21,15 +27,15 @@ enabled = true
 base_path = "admin"
 network = "management"
 
-# The dicom_scp endpoint sets its own port in pipelines/sender.toml.
-# The validator requires an HTTP section here. Harmony starts only the DIMSE adapter on this network.
+# The DIMSE listener's own port is set in pipelines/*.toml. The validator still
+# demands an HTTP section on this network; Harmony starts only the DIMSE adapter.
 [network.dicom_network]
 enable_wireguard = false
-interface = "wg0"  # Unused while WireGuard is off, but the validator rejects an empty value.
+interface = "wg0"
 
 [network.dicom_network.http]
 bind_address = "127.0.0.1"
-bind_port = 18081
+bind_port = 18013
 
 [network.management]
 enable_wireguard = false
@@ -37,10 +43,13 @@ interface = "wg0"
 
 [network.management.http]
 bind_address = "127.0.0.1"
-bind_port = 19091
+bind_port = 18012
 
 [services.dicom_scp]
 module = ""
 
 [services.http_streaming_backend]
+module = ""
+
+[services.http]
 module = ""

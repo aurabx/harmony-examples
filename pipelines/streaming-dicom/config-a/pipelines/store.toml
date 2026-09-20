@@ -1,0 +1,37 @@
+# Harmony A: C-STORE pipeline.
+#
+# Receives C-STORE on the shared SCP port 18011 and forwards each instance
+# via HTTP POST to Harmony B's /store endpoint as NDJSON. Harmony B issues
+# one C-STORE per instance to Orthanc.
+
+[pipelines.store_pipeline]
+description = "C-STORE: client -> Harmony A -> Harmony B /store (NDJSON stream) -> Orthanc"
+networks = ["dicom_network"]
+endpoints = ["store_scp"]
+backends = ["harmony_b_store"]
+middleware = ["dicom_to_http"]
+
+[endpoints.store_scp]
+service = "dicom_scp"
+
+[endpoints.store_scp.options]
+local_aet = "HARMONY_A"
+bind_addr = "127.0.0.1"
+port = 18011
+enable_echo = false
+enable_find = false
+enable_get = false
+enable_store = true
+enable_move = false
+
+[middleware.dicom_to_http]
+type = "dicom_to_http"
+
+[backends.harmony_b_store]
+service = "http_streaming_backend"
+
+[backends.harmony_b_store.options]
+base_url = "http://127.0.0.1:18020"
+path_prefix = "/store"
+format = "auto"
+chunk_timeout_secs = 300
