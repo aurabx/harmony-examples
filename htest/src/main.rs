@@ -122,7 +122,15 @@ async fn run_one(pipeline_id: &str, examples_dir: &Path, strict: bool) -> ExitCo
         }
     };
 
-    match runner::run_pipeline(pipeline_id, &pipeline_dir, examples_dir, &harmony_bin, strict).await {
+    let hooks_dir = match resolve_hooks_dir(examples_dir) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{} {}", "error:".red().bold(), e);
+            return ExitCode::FAILURE;
+        }
+    };
+
+    match runner::run_pipeline(pipeline_id, &pipeline_dir, examples_dir, &harmony_bin, &hooks_dir, strict).await {
         Ok(outcome) => {
             if outcome.passed {
                 ExitCode::SUCCESS
@@ -154,6 +162,14 @@ async fn run_all(examples_dir: &Path, strict: bool) -> ExitCode {
         }
     };
 
+    let hooks_dir = match resolve_hooks_dir(examples_dir) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{} {}", "error:".red().bold(), e);
+            return ExitCode::FAILURE;
+        }
+    };
+
     let mut batch_results: Vec<(&str, bool)> = Vec::new();
     let mut any_failed = false;
 
@@ -161,7 +177,7 @@ async fn run_all(examples_dir: &Path, strict: bool) -> ExitCode {
     let owned: Vec<(String, PathBuf)> = pipelines;
 
     for (id, dir) in &owned {
-        match runner::run_pipeline(id, dir, examples_dir, &harmony_bin, strict).await {
+        match runner::run_pipeline(id, dir, examples_dir, &harmony_bin, &hooks_dir, strict).await {
             Ok(outcome) => {
                 batch_results.push((id.as_str(), outcome.passed));
                 if !outcome.passed {
@@ -183,6 +199,31 @@ async fn run_all(examples_dir: &Path, strict: bool) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+/// Resolve the shared htest hook library directory.
+///
+/// The library lives at `<examples_dir>/htest/hooks/` and is checked into the
+/// repository alongside the htest source. We do not search PATH — the caller
+/// has already anchored `examples_dir` to a known checkout.
+fn resolve_hooks_dir(examples_dir: &Path) -> anyhow::Result<PathBuf> {
+    let dir = examples_dir.join("htest").join("hooks");
+    if !dir.is_dir() {
+        anyhow::bail!(
+            "htest hooks directory not found at {}. \
+             Expected the shared hook library at <examples>/htest/hooks/lib.sh.",
+            dir.display()
+        );
+    }
+    let lib = dir.join("lib.sh");
+    if !lib.is_file() {
+        anyhow::bail!(
+            "htest hook library not found at {}. \
+             The shared hook library must exist before hooks can source it.",
+            lib.display()
+        );
+    }
+    Ok(dir)
 }
 
 fn resolve_examples_dir(arg: Option<&Path>) -> anyhow::Result<PathBuf> {

@@ -365,8 +365,40 @@ pub async fn start_service(
     )
 }
 
+/// Build the `bash` command that will invoke a hook script.
+///
+/// Kept as a pure builder returning `std::process::Command` so unit tests can
+/// inspect the env vars it sets without spawning a process. The runner
+/// converts the result into `tokio::process::Command` and attaches stdio.
+///
+/// Every hook receives:
+/// - `TMP_DIR` — the pipeline's `tmp/` directory
+/// - `PIPELINE_DIR` — the pipeline directory
+/// - `HTEST_LIB` — absolute path to the shared shell library (`htest/hooks/lib.sh`)
+/// - `HTEST_HOOKS_DIR` — the directory containing `HTEST_LIB` and its Python helpers
+pub fn build_hook_command(
+    script_path: &Path,
+    pipeline_dir: &Path,
+    tmp_dir: &Path,
+    hooks_dir: &Path,
+) -> std::process::Command {
+    let mut cmd = std::process::Command::new("bash");
+    cmd.arg(script_path)
+        .current_dir(pipeline_dir)
+        .env("TMP_DIR", tmp_dir)
+        .env("PIPELINE_DIR", pipeline_dir)
+        .env("HTEST_LIB", hooks_dir.join("lib.sh"))
+        .env("HTEST_HOOKS_DIR", hooks_dir);
+    cmd
+}
+
 /// Run a shell hook script and return whether it succeeded.
-pub async fn run_hook(script_path: &Path, pipeline_dir: &Path, tmp_dir: &Path) -> Result<bool> {
+pub async fn run_hook(
+    script_path: &Path,
+    pipeline_dir: &Path,
+    tmp_dir: &Path,
+    hooks_dir: &Path,
+) -> Result<bool> {
     if !script_path.exists() {
         anyhow::bail!("Hook script not found: {}", script_path.display());
     }
@@ -382,11 +414,9 @@ pub async fn run_hook(script_path: &Path, pipeline_dir: &Path, tmp_dir: &Path) -
     let log_file = std::fs::File::create(&log_path)?;
     let stderr_file = log_file.try_clone()?;
 
-    let status = Command::new("bash")
-        .arg(script_path)
-        .current_dir(pipeline_dir)
-        .env("TMP_DIR", tmp_dir)
-        .env("PIPELINE_DIR", pipeline_dir)
+    let std_cmd = build_hook_command(script_path, pipeline_dir, tmp_dir, hooks_dir);
+    let mut cmd = Command::from(std_cmd);
+    let status = cmd
         .stdout(log_file)
         .stderr(stderr_file)
         .status()
@@ -640,5 +670,58 @@ mod tests {
         let dir = PathBuf::from("/pipelines/orthanc");
         let out = resolve_volume("C:\\host\\data:/var/lib/orthanc/db", &dir);
         assert_eq!(out, "C:\\host\\data:/var/lib/orthanc/db");
+    }
+
+    /// Assert that `build_hook_command` populates `HTEST_LIB` and
+    /// `HTEST_HOOKS_DIR` and that they point at real files/directories on
+    /// disk when given the repository's actual `htest/hooks` path.
+    #[test]
+    fn hook_command_sets_htest_lib_and_hooks_dir() {
+        use std::ffi::OsStr;
+
+        // CARGO_MANIFEST_DIR is the htest crate root (harmony-examples/htest).
+        // The shared hooks directory sits next to src/ at htest/hooks/.
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let hooks_dir = manifest_dir.join("hooks");
+        assert!(
+            hooks_dir.is_dir(),
+            "expected htest/hooks/ to exist at {}",
+            hooks_dir.display()
+        );
+
+        let pipeline_dir = manifest_dir.clone();
+        let tmp_dir = manifest_dir.clone();
+        let script = manifest_dir.join("hooks/lib.sh"); // any real path; not executed
+
+        let cmd = build_hook_command(&script, &pipeline_dir, &tmp_dir, &hooks_dir);
+
+        let mut htest_lib: Option<PathBuf> = None;
+        let mut htest_hooks_dir: Option<PathBuf> = None;
+        for (k, v) in cmd.get_envs() {
+            let value = match v {
+                Some(v) => PathBuf::from(v),
+                None => continue,
+            };
+            if k == OsStr::new("HTEST_LIB") {
+                htest_lib = Some(value);
+            } else if k == OsStr::new("HTEST_HOOKS_DIR") {
+                htest_hooks_dir = Some(value);
+            }
+        }
+
+        let htest_lib = htest_lib.expect("HTEST_LIB env var must be set on hook command");
+        let htest_hooks_dir =
+            htest_hooks_dir.expect("HTEST_HOOKS_DIR env var must be set on hook command");
+
+        assert!(
+            htest_lib.is_file(),
+            "HTEST_LIB should point at an existing file, got {}",
+            htest_lib.display()
+        );
+        assert!(
+            htest_hooks_dir.is_dir(),
+            "HTEST_HOOKS_DIR should point at an existing directory, got {}",
+            htest_hooks_dir.display()
+        );
     }
 }

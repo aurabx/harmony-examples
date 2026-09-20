@@ -30,6 +30,7 @@ pub async fn run_pipeline(
     pipeline_dir: &Path,
     _examples_dir: &Path,
     harmony_bin: &str,
+    hooks_dir: &Path,
     strict: bool,
 ) -> Result<RunOutcome> {
     // Load test.toml
@@ -67,7 +68,7 @@ pub async fn run_pipeline(
         if let Some(ref setup) = hooks.setup {
             let script_path = pipeline_dir.join(setup);
             report::print_section("Setup hook");
-            let ok = run_hook(&script_path, pipeline_dir, &tmp_dir).await
+            let ok = run_hook(&script_path, pipeline_dir, &tmp_dir, hooks_dir).await
                 .map_err(|e| anyhow::anyhow!("Setup hook failed: {}", e))?;
             if !ok {
                 anyhow::bail!("Setup hook exited with non-zero status for '{}'", pipeline_id);
@@ -159,7 +160,7 @@ pub async fn run_pipeline(
         if let Some(ref tests_hook) = hooks.tests {
             let script_path = pipeline_dir.join(tests_hook);
             report::print_section("Running hook tests");
-            let ok = run_hook(&script_path, pipeline_dir, &tmp_dir).await
+            let ok = run_hook(&script_path, pipeline_dir, &tmp_dir, hooks_dir).await
                 .unwrap_or(false);
             if ok {
                 report::print_ok("Hook tests passed");
@@ -174,7 +175,7 @@ pub async fn run_pipeline(
     if let Some(ref hooks) = config.hooks {
         if let Some(ref teardown) = hooks.teardown {
             let script_path = pipeline_dir.join(teardown);
-            let _ = run_hook(&script_path, pipeline_dir, &tmp_dir).await;
+            let _ = run_hook(&script_path, pipeline_dir, &tmp_dir, hooks_dir).await;
         }
     }
 
