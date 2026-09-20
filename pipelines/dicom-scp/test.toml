@@ -1,5 +1,29 @@
 title = "DICOM SCP"
 
+# Orthanc backs the SCP so C-FIND / C-GET / C-MOVE have data to serve. htest
+# owns the container lifecycle; setup.sh only validates tools and creates the
+# test.dcm fixture. Host-side ports fit the pipeline's port_block (11100-11199
+# in pipelines.json), so container 4242/8042 map to host 11142/11180.
+#
+# ORTHANC__DICOM_MODALITIES tells Orthanc how to reach the Harmony SCU on the
+# host for C-MOVE deliveries — host.docker.internal is a Docker Desktop
+# convenience that resolves to the host on macOS and Windows.
+[[service]]
+name = "orthanc"
+docker_image = "orthancteam/orthanc:latest"
+docker_name = "harmony-dicom-scp-orthanc"
+docker_ports = ["11142:4242", "11180:8042"]
+
+[service.docker_env]
+ORTHANC__DICOM_AET = "ORTHANC"
+ORTHANC__OVERWRITE_INSTANCES = "true"
+ORTHANC__AUTHENTICATION_ENABLED = "false"
+ORTHANC__DICOM_MODALITIES = '{"HARMONY":["HARMONY_SCU","host.docker.internal",11112]}'
+
+[service.readiness]
+http = "http://127.0.0.1:11180/system"
+timeout_secs = 60
+
 [harmony]
 config = "config.toml"
 

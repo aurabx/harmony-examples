@@ -48,9 +48,11 @@ connection.host = "0.0.0.0"
 connection.port = 11112
 connection.protocol = "dicom"
 
-# Target definition for Orthanc DICOM backend
+# Target definition for Orthanc DICOM backend.
+# htest publishes the Orthanc container's DICOM port (4242) at host 11142 —
+# see test.toml [[service]] orthanc.docker_ports.
 [targets.orthanc]
 connection.host = "localhost"
-connection.port = 4242
+connection.port = 11142
 connection.protocol = "dicom"
 

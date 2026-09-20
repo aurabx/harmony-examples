@@ -24,9 +24,10 @@ enable_move = true
 enable_get = true
 enable_store = true
 
-# AET table for C-MOVE destinations
+# AET table for C-MOVE destinations.
+# See test.toml: Orthanc DICOM (container 4242) is published at host 11142.
 [endpoints.dicom_scp.options.aet_table]
-ORTHANC = { ae_title = "ORTHANC", host = "localhost", port = 4242 }
+ORTHANC = { ae_title = "ORTHANC", host = "localhost", port = 11142 }
 
 # Backend configuration
 [backends.dicom_pacs]
