@@ -3,6 +3,18 @@ use colored::Colorize;
 
 use crate::http::TestResult;
 
+/// Outcome slot for one pipeline in a batch (`htest run --all`).
+///
+/// Skipped is intentionally distinct from Passed so the batch summary can
+/// report `N passed, M failed, K skipped` and callers can decide whether
+/// a skip counts toward the exit code (it does not).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatchStatus {
+    Passed,
+    Failed,
+    Skipped,
+}
+
 /// Print a single test result line.
 pub fn print_result(result: &TestResult) {
     let status_str = match result.actual_status {
@@ -99,31 +111,43 @@ pub fn print_error(msg: &str) {
     eprintln!("  {}  {}", "✗".red().bold(), msg.red());
 }
 
+/// Announce that a pipeline is skipped, with the reason from `[skip]`.
+///
+/// Called from `run_pipeline` right after the header when a skip block is
+/// present. The reason is verbatim from `test.toml` so the user sees the
+/// author's own words.
+pub fn print_skipped(reason: &str) {
+    println!("  {}  {} {}", "•".yellow().bold(), "SKIPPED:".yellow().bold(), reason);
+    println!();
+}
+
 /// Print results for a batch run.
-pub fn print_batch_summary(results: &[(&str, bool)]) {
-    let passed = results.iter().filter(|(_, ok)| *ok).count();
-    let failed = results.iter().filter(|(_, ok)| !*ok).count();
-    let total = results.len();
+pub fn print_batch_summary(results: &[(&str, BatchStatus)]) {
+    let passed = results.iter().filter(|(_, s)| *s == BatchStatus::Passed).count();
+    let failed = results.iter().filter(|(_, s)| *s == BatchStatus::Failed).count();
+    let skipped = results.iter().filter(|(_, s)| *s == BatchStatus::Skipped).count();
 
     println!();
     println!("{}", "=== Batch Summary ===".blue().bold());
     println!();
-    for (id, ok) in results {
-        let marker = if *ok {
-            "✓".green().to_string()
-        } else {
-            "✗".red().to_string()
+    for (id, status) in results {
+        let marker = match status {
+            BatchStatus::Passed => "✓".green().to_string(),
+            BatchStatus::Failed => "✗".red().to_string(),
+            BatchStatus::Skipped => "•".yellow().to_string(),
         };
-        println!("  {}  {}", marker, id);
+        let suffix = match status {
+            BatchStatus::Skipped => "  (skipped)".yellow().to_string(),
+            _ => String::new(),
+        };
+        println!("  {}  {}{}", marker, id, suffix);
     }
     println!();
     println!(
-        "  {}/{} pipelines passed",
+        "  {} passed, {} failed, {} skipped",
         passed.to_string().green(),
-        total,
+        failed.to_string().red(),
+        skipped.to_string().yellow(),
     );
-    if failed > 0 {
-        println!("  {} failed", failed.to_string().red());
-    }
     println!();
 }

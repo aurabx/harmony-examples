@@ -11,6 +11,12 @@ pub struct TestConfig {
     /// Human-readable title for this test suite.
     pub title: Option<String>,
 
+    /// Optional skip marker. When present, the pipeline is reported as skipped
+    /// and no services, Harmony, or hooks are spawned. Skipping is not a
+    /// failure. This replaces "no test.toml" as the way to declare that an
+    /// example cannot be tested.
+    pub skip: Option<SkipConfig>,
+
     /// Harmony process configuration.
     pub harmony: HarmonyConfig,
 
@@ -24,6 +30,41 @@ pub struct TestConfig {
 
     /// Optional shell hooks for setup/teardown and imperative tests (DICOM, etc.).
     pub hooks: Option<HooksConfig>,
+}
+
+/// Marks a pipeline as intentionally not runnable under htest.
+///
+/// The `reason` is shown by `htest list` and `htest run` so a reader always
+/// knows *why* an example is skipped. An empty reason is rejected at parse
+/// time: a skip without justification hides the reason the example exists.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "SkipConfigRaw")]
+pub struct SkipConfig {
+    pub reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SkipConfigRaw {
+    reason: Option<String>,
+}
+
+impl TryFrom<SkipConfigRaw> for SkipConfig {
+    type Error = String;
+
+    fn try_from(raw: SkipConfigRaw) -> Result<Self, Self::Error> {
+        // Serde does not distinguish [skip] with no reason from [skip] with
+        // reason = "" once deserialized, so accept both shapes and reject
+        // both here. The error names the offending field so a user editing
+        // test.toml sees exactly what to fix.
+        let reason = raw.reason.unwrap_or_default();
+        if reason.trim().is_empty() {
+            return Err(
+                "[skip] block requires a non-empty `reason` explaining why the example is skipped"
+                    .to_string(),
+            );
+        }
+        Ok(SkipConfig { reason })
+    }
 }
 
 /// Configuration for the Harmony process itself.
@@ -594,6 +635,93 @@ expect = { header_contains = { "X-Foo" = "bar" } }
         let cfg = parse(src).expect("parse should succeed");
         let hc = &cfg.test[0].expect.header_contains;
         assert_eq!(hc.get("X-Foo").map(String::as_str), Some("bar"));
+    }
+
+    #[test]
+    fn parses_skip_block_with_reason() {
+        let src = r#"
+[skip]
+reason = "Illustrative example, not a supported pipeline"
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+"#;
+        let cfg = parse(src).expect("skip with reason should parse");
+        let skip = cfg.skip.expect("skip block should be present");
+        assert_eq!(skip.reason, "Illustrative example, not a supported pipeline");
+    }
+
+    #[test]
+    fn rejects_skip_block_without_reason() {
+        let src = r#"
+[skip]
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+"#;
+        let err = parse(src).expect_err("skip without reason must fail parsing");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("non-empty `reason`"),
+            "error should name the missing reason: {}",
+            msg
+        );
+    }
+
+    #[test]
+    fn rejects_skip_block_with_empty_reason() {
+        let src = r#"
+[skip]
+reason = ""
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+"#;
+        let err = parse(src).expect_err("skip with empty reason must fail parsing");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("non-empty `reason`"),
+            "error should name the empty reason: {}",
+            msg
+        );
+    }
+
+    #[test]
+    fn rejects_skip_block_with_whitespace_reason() {
+        let src = r#"
+[skip]
+reason = "   "
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+"#;
+        let err = parse(src).expect_err("skip with whitespace-only reason must fail parsing");
+        assert!(err.to_string().contains("non-empty `reason`"));
+    }
+
+    #[test]
+    fn parses_without_skip_block() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+"#;
+        let cfg = parse(src).expect("config without [skip] should parse");
+        assert!(cfg.skip.is_none());
     }
 
     #[test]

@@ -14,11 +14,33 @@ use crate::readiness::wait_ready;
 use crate::report;
 
 /// The final outcome of a pipeline test run.
+///
+/// `passed` is true for a genuine pass AND for a skipped pipeline. Skip is
+/// intentional; treating it as failure would force callers to special-case
+/// every exit-code check. Callers who need to distinguish the three states
+/// read `skipped` alongside `passed`.
 pub struct RunOutcome {
     pub pipeline_id: String,
     pub passed: bool,
+    pub skipped: bool,
+    pub skip_reason: Option<String>,
     pub results: Vec<TestResult>,
     pub hook_tests_passed: Option<bool>,
+}
+
+/// Pure decision: does this parsed config declare a skip? Returns the
+/// `RunOutcome` a skipped run should produce, with no I/O. Kept separate so
+/// runner tests can cover the short-circuit without spawning anything.
+pub fn skip_outcome_for(pipeline_id: &str, config: &TestConfig) -> Option<RunOutcome> {
+    let skip = config.skip.as_ref()?;
+    Some(RunOutcome {
+        pipeline_id: pipeline_id.to_string(),
+        passed: true,
+        skipped: true,
+        skip_reason: Some(skip.reason.clone()),
+        results: Vec::new(),
+        hook_tests_passed: None,
+    })
 }
 
 /// Run all tests for a single pipeline.
@@ -49,6 +71,17 @@ pub async fn run_pipeline(
 
     let title = config.title.as_deref().unwrap_or(pipeline_id);
     report::print_header(title, pipeline_id);
+
+    // Skip short-circuit: a `[skip]` block declares the example is not
+    // runnable. Report it and return without touching services, Harmony,
+    // or hooks. Strict validation is also bypassed — a skipped example is
+    // by definition not being run.
+    if let Some(outcome) = skip_outcome_for(pipeline_id, &config) {
+        if let Some(reason) = outcome.skip_reason.as_deref() {
+            report::print_skipped(reason);
+        }
+        return Ok(outcome);
+    }
 
     // Strict mode: reject mixed 2xx / 4xx-5xx status lists BEFORE any service
     // or Harmony process is spawned. Failing here leaves no processes to clean
@@ -207,6 +240,8 @@ pub async fn run_pipeline(
     Ok(RunOutcome {
         pipeline_id: pipeline_id.to_string(),
         passed,
+        skipped: false,
+        skip_reason: None,
         results,
         hook_tests_passed,
     })
@@ -371,6 +406,42 @@ expect = { status = 404 }
 "#;
         let cfg = parse(src);
         assert!(validate_strict(&cfg).is_ok());
+    }
+
+    #[test]
+    fn skip_outcome_for_returns_some_when_skip_set() {
+        let src = r#"
+[skip]
+reason = "Illustrative example only"
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+"#;
+        let cfg = parse(src);
+        let outcome = skip_outcome_for("santas-workshop", &cfg)
+            .expect("skip_outcome_for must return Some when [skip] is set");
+        assert_eq!(outcome.pipeline_id, "santas-workshop");
+        assert!(outcome.skipped);
+        assert!(outcome.passed, "skipped is not a failure");
+        assert_eq!(outcome.skip_reason.as_deref(), Some("Illustrative example only"));
+        assert!(outcome.results.is_empty());
+        assert!(outcome.hook_tests_passed.is_none());
+    }
+
+    #[test]
+    fn skip_outcome_for_returns_none_without_skip_block() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+"#;
+        let cfg = parse(src);
+        assert!(skip_outcome_for("basic-echo", &cfg).is_none());
     }
 
     #[test]

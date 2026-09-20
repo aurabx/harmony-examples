@@ -56,10 +56,20 @@ enum Commands {
         /// Validation happens before any service starts.
         #[arg(long)]
         strict: bool,
+
+        /// Emit a machine-readable JSON array of per-pipeline results instead
+        /// of the human batch summary. Only meaningful with --all.
+        #[arg(long)]
+        json: bool,
     },
 
     /// List all pipelines that have a test.toml.
-    List,
+    List {
+        /// Emit a machine-readable JSON array of pipelines instead of the
+        /// human-readable listing.
+        #[arg(long)]
+        json: bool,
+    },
 
     /// Statically lint pipelines.json + every test.toml for host-port conflicts.
     ///
@@ -82,34 +92,158 @@ async fn main() -> ExitCode {
     };
 
     match cli.command {
-        Commands::List => {
-            let pipelines = runner::discover_pipelines(&examples_dir);
-            if pipelines.is_empty() {
-                println!("No pipelines with test.toml found under {}", examples_dir.display());
-            } else {
-                println!("Available pipelines:");
-                for (id, _) in &pipelines {
-                    println!("  {}", id);
-                }
-            }
-            ExitCode::SUCCESS
-        }
+        Commands::List { json } => run_list(&examples_dir, json),
 
         Commands::Lint => run_lint(&examples_dir),
 
-        Commands::Run { pipeline_id, all, keep_going, strict } => {
+        Commands::Run { pipeline_id, all, keep_going, strict, json } => {
             if all {
                 // Always continue past failures when running all — the batch summary
                 // shows the full picture. --keep-going has no effect here.
                 let _ = keep_going;
-                run_all(&examples_dir, strict).await
+                run_all(&examples_dir, strict, json).await
             } else if let Some(id) = pipeline_id {
+                if json {
+                    eprintln!(
+                        "{} --json requires --all",
+                        "error:".red().bold()
+                    );
+                    return ExitCode::FAILURE;
+                }
                 run_one(&id, &examples_dir, strict).await
             } else {
                 eprintln!("{} Provide a pipeline ID or --all", "error:".red().bold());
                 ExitCode::FAILURE
             }
         }
+    }
+}
+
+/// Handle `htest list` and `htest list --json`.
+///
+/// Human mode prints one pipeline per line, appending `skip: "<reason>"`
+/// for skipped examples. JSON mode emits a single top-level array where
+/// each entry carries `id`, `skipped`, and `skip_reason` — a stable schema
+/// the harmony-runner and downstream tooling can rely on.
+fn run_list(examples_dir: &Path, json: bool) -> ExitCode {
+    let pipelines = runner::discover_pipelines(examples_dir);
+
+    // Read each pipeline's test.toml so we can surface skip metadata. A parse
+    // failure is a hard error in JSON mode (so machine callers do not silently
+    // lose an entry); in human mode we degrade to a printed warning and mark
+    // the entry as non-skipped, since `htest run` will re-parse and report the
+    // real error with full context.
+    let mut entries: Vec<serde_json::Value> = Vec::new();
+    let mut hard_error = false;
+
+    if !json && !pipelines.is_empty() {
+        println!("Available pipelines:");
+    }
+
+    for (id, dir) in &pipelines {
+        let test_toml = dir.join("test.toml");
+        let (skipped, skip_reason) = match std::fs::read_to_string(&test_toml) {
+            Ok(raw) => match toml::from_str::<config::TestConfig>(&raw) {
+                Ok(cfg) => match cfg.skip {
+                    Some(s) => (true, Some(s.reason)),
+                    None => (false, None),
+                },
+                Err(e) => {
+                    if json {
+                        eprintln!(
+                            "{} failed to parse {}: {}",
+                            "error:".red().bold(),
+                            test_toml.display(),
+                            e
+                        );
+                        hard_error = true;
+                    } else {
+                        eprintln!(
+                            "{} {}: {}",
+                            "warn:".yellow().bold(),
+                            test_toml.display(),
+                            e
+                        );
+                    }
+                    (false, None)
+                }
+            },
+            Err(e) => {
+                eprintln!(
+                    "{} could not read {}: {}",
+                    "error:".red().bold(),
+                    test_toml.display(),
+                    e
+                );
+                hard_error = true;
+                (false, None)
+            }
+        };
+
+        if json {
+            entries.push(list_entry_json(id, skipped, skip_reason.as_deref()));
+        } else if skipped {
+            let reason = skip_reason.as_deref().unwrap_or("");
+            println!("  {}  skip: \"{}\"", id, reason);
+        } else {
+            println!("  {}", id);
+        }
+    }
+
+    if json {
+        match serde_json::to_string_pretty(&entries) {
+            Ok(s) => println!("{}", s),
+            Err(e) => {
+                eprintln!("{} failed to serialize JSON: {}", "error:".red().bold(), e);
+                return ExitCode::FAILURE;
+            }
+        }
+        return if hard_error { ExitCode::FAILURE } else { ExitCode::SUCCESS };
+    }
+
+    if pipelines.is_empty() {
+        println!("No pipelines with test.toml found under {}", examples_dir.display());
+    }
+    if hard_error { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+/// Build the JSON object emitted for a single pipeline in `htest list --json`.
+///
+/// Exposed as a pure helper so the on-disk stable schema (`id`, `skipped`,
+/// `skip_reason`) can be unit-tested without walking a real examples tree.
+fn list_entry_json(id: &str, skipped: bool, skip_reason: Option<&str>) -> serde_json::Value {
+    serde_json::json!({
+        "id": id,
+        "skipped": skipped,
+        "skip_reason": skip_reason,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_entry_json_marks_skip_and_carries_reason() {
+        let value = list_entry_json("santas-workshop", true, Some("Illustrative example only"));
+        assert_eq!(value["id"], "santas-workshop");
+        assert_eq!(value["skipped"], true);
+        assert_eq!(value["skip_reason"], "Illustrative example only");
+    }
+
+    #[test]
+    fn list_entry_json_uses_null_skip_reason_when_not_skipped() {
+        let value = list_entry_json("basic-echo", false, None);
+        assert_eq!(value["id"], "basic-echo");
+        assert_eq!(value["skipped"], false);
+        // Skip reason is JSON null (not an empty string, not missing) so
+        // machine consumers get a stable three-shape signal.
+        assert!(value["skip_reason"].is_null());
+        // Guard against schema drift: exactly the three documented fields.
+        let obj = value.as_object().expect("json object");
+        let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, vec!["id", "skip_reason", "skipped"]);
     }
 }
 
@@ -155,11 +289,15 @@ async fn run_one(pipeline_id: &str, examples_dir: &Path, strict: bool) -> ExitCo
     }
 }
 
-async fn run_all(examples_dir: &Path, strict: bool) -> ExitCode {
+async fn run_all(examples_dir: &Path, strict: bool, json: bool) -> ExitCode {
     let pipelines = runner::discover_pipelines(examples_dir);
 
     if pipelines.is_empty() {
-        println!("No pipelines with test.toml found.");
+        if json {
+            println!("[]");
+        } else {
+            println!("No pipelines with test.toml found.");
+        }
         return ExitCode::SUCCESS;
     }
 
@@ -180,7 +318,11 @@ async fn run_all(examples_dir: &Path, strict: bool) -> ExitCode {
         }
     };
 
-    let mut batch_results: Vec<(&str, bool)> = Vec::new();
+    // Each row is (id, BatchStatus, skip_reason). skip_reason is Some only for
+    // Skipped rows; the JSON emitter uses it to fill `skip_reason` while other
+    // statuses report null. Any_failed only counts BatchStatus::Failed —
+    // skipped is not failure.
+    let mut batch_results: Vec<(String, report::BatchStatus, Option<String>)> = Vec::new();
     let mut any_failed = false;
 
     // We need owned strings for the batch; collect IDs first.
@@ -189,20 +331,52 @@ async fn run_all(examples_dir: &Path, strict: bool) -> ExitCode {
     for (id, dir) in &owned {
         match runner::run_pipeline(id, dir, examples_dir, &harmony_bin, &hooks_dir, strict).await {
             Ok(outcome) => {
-                batch_results.push((id.as_str(), outcome.passed));
-                if !outcome.passed {
+                let status = if outcome.skipped {
+                    report::BatchStatus::Skipped
+                } else if outcome.passed {
+                    report::BatchStatus::Passed
+                } else {
+                    report::BatchStatus::Failed
+                };
+                if status == report::BatchStatus::Failed {
                     any_failed = true;
                 }
+                batch_results.push((id.clone(), status, outcome.skip_reason));
             }
             Err(e) => {
                 eprintln!("{} Pipeline '{}' error: {}", "error:".red().bold(), id, e);
-                batch_results.push((id.as_str(), false));
+                batch_results.push((id.clone(), report::BatchStatus::Failed, None));
                 any_failed = true;
             }
         }
     }
 
-    report::print_batch_summary(&batch_results);
+    if json {
+        let out: Vec<serde_json::Value> = batch_results
+            .iter()
+            .map(|(id, status, skip_reason)| {
+                serde_json::json!({
+                    "id": id,
+                    "passed": matches!(status, report::BatchStatus::Passed | report::BatchStatus::Skipped),
+                    "skipped": matches!(status, report::BatchStatus::Skipped),
+                    "skip_reason": skip_reason,
+                })
+            })
+            .collect();
+        match serde_json::to_string_pretty(&out) {
+            Ok(s) => println!("{}", s),
+            Err(e) => {
+                eprintln!("{} failed to serialize JSON: {}", "error:".red().bold(), e);
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        let view: Vec<(&str, report::BatchStatus)> = batch_results
+            .iter()
+            .map(|(id, status, _)| (id.as_str(), *status))
+            .collect();
+        report::print_batch_summary(&view);
+    }
 
     if any_failed {
         ExitCode::FAILURE
