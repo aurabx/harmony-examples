@@ -757,7 +757,8 @@
     ],
     "directory": "dicom-to-jmix",
     "file": "dicom-to-jmix/pipelines/dicom-to-jmix.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 11800, "end": 11899 }
   },
   "data-mesh": {
     "name": "Data Mesh",

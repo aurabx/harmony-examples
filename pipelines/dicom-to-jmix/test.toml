@@ -1,29 +1,31 @@
 title = "DICOM to JMIX"
 
+# The upstream JMIX server is htest's embedded mock. The mock accepts POSTed
+# envelopes and echoes the most recent one back on GET, which is enough for
+# this bridge pipeline to prove the DICOM -> JMIX conversion reached its
+# destination. Port fits the pipeline's port_block (11800-11899 in
+# pipelines.json).
 [[service]]
 name = "upstream-jmix"
 mock = "jmix"
-mock_port = 9998
+mock_port = 11897
 
 [service.readiness]
-http = "http://127.0.0.1:9998/api/jmix/stats"
+http = "http://127.0.0.1:11897/api/jmix/stats"
 timeout_secs = 10
 
 [harmony]
-# Runtime-generated config that points to the embedded mock
+# Runtime-generated config that points at the embedded mock. setup.sh writes
+# it and pins the DIMSE / HTTP ports to the port_block.
 config = "tmp/test-config.toml"
 
 [harmony.readiness]
-http = "http://127.0.0.1:8086/"
+# The JMIX HTTP endpoint answers on / with 404 when no path matches; that is
+# still proof the process is bound. hooks/tests.sh exercises the real path
+# after seeding via C-STORE.
+http = "http://127.0.0.1:11886/"
 http_status = [200, 404, 403]
 timeout_secs = 30
-
-[[test]]
-name = "HTTP JMIX query endpoint responds"
-[test.request]
-url = "http://127.0.0.1:8086/jmix/api/jmix?studyInstanceUid=1.2.3.test"
-[test.expect]
-status = [200, 404]
 
 [hooks]
 setup = "hooks/setup.sh"
