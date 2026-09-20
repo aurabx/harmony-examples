@@ -1,44 +1,53 @@
 title = "FHIR + DICOM"
 
+# Orthanc backs the FHIR ImagingStudy pipeline so C-FIND issued by the
+# dicom_scu backend has a real PACS to query. htest owns the container
+# lifecycle; setup.sh only validates tools. Host-side ports fit the
+# pipeline's port_block (11700-11799 in pipelines.json), so container
+# 4242/8042 map to host 11742/11780.
+#
+# ORTHANC__DICOM_ALWAYS_ALLOW_FIND is required because the pipeline's C-FIND
+# comes from HARMONY_SCU without a matching entry in DICOM_MODALITIES, and
+# Orthanc rejects unknown SCU C-FINDs by default.
 [[service]]
 name = "orthanc"
 docker_image = "orthancteam/orthanc:latest"
 docker_name = "harmony-fhir-dicom-orthanc"
-docker_ports = ["4242:4242", "8042:8042"]
+docker_ports = ["11742:4242", "11780:8042"]
+
 [service.docker_env]
 ORTHANC__DICOM_AET = "ORTHANC"
 ORTHANC__OVERWRITE_INSTANCES = "true"
 ORTHANC__AUTHENTICATION_ENABLED = "false"
+ORTHANC__DICOM_ALWAYS_ALLOW_FIND = "true"
 
 [service.readiness]
-http = "http://127.0.0.1:8042/system"
-timeout_secs = 30
+http = "http://127.0.0.1:11780/system"
+timeout_secs = 60
 
 [harmony]
 config = "config.toml"
 
 [harmony.readiness]
-http = "http://127.0.0.1:8081/fhir/ImagingStudy"
+http = "http://127.0.0.1:11781/fhir/ImagingStudy"
 timeout_secs = 30
 
-[[test]]
-name = "GET /fhir/ImagingStudy with patient param returns 200"
-[test.request]
-url = "http://127.0.0.1:8081/fhir/ImagingStudy?patient=TEST001"
-[test.expect]
-# Pipeline may return 200 (empty bundle) or 500 if Orthanc has no matching data
-status = [200, 500]
+[hooks]
+setup = "hooks/setup.sh"
+tests = "hooks/tests.sh"
 
+# Management API surface — no seeding needed to prove these endpoints
+# respond, so they stay as [[test]] blocks and run after the hook.
 [[test]]
 name = "Management API /admin/info returns 200"
 [test.request]
-url = "http://127.0.0.1:9091/admin/info"
+url = "http://127.0.0.1:11791/admin/info"
 [test.expect]
 status = 200
 
 [[test]]
 name = "Management API /admin/pipelines returns 200"
 [test.request]
-url = "http://127.0.0.1:9091/admin/pipelines"
+url = "http://127.0.0.1:11791/admin/pipelines"
 [test.expect]
 status = 200

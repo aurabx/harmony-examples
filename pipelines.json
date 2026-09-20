@@ -385,7 +385,8 @@
     ],
     "directory": "fhir_dicom",
     "file": "fhir_dicom/pipelines/fhir_imagingstudy.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 11700, "end": 11799 }
   },
   "http-content-type": {
     "name": "Content Type Handling",
