@@ -27,7 +27,8 @@ interface = "wg0"
 
 [network.http_net.http]
 bind_address = "0.0.0.0"
-bind_port = 8085
+# Sits inside the dicom-backend port_block (11200-11299 in pipelines.json).
+bind_port = 11285
 
 [network.management]
 # Management-only listener
@@ -36,7 +37,7 @@ interface = "wg0"
 
 [network.management.http]
 bind_address = "127.0.0.1"
-bind_port = 9090
+bind_port = 11290
 
 # Logging
 [logging]
@@ -60,5 +61,7 @@ module = ""
 # Target definition
 [targets.orthanc]
 connection.host = "localhost"
-connection.port = 4242
+# htest publishes the Orthanc container's DICOM port (4242) at host 11242 —
+# see test.toml [[service]] orthanc.docker_ports.
+connection.port = 11242
 connection.protocol = "dicom"

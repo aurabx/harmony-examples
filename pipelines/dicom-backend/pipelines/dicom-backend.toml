@@ -27,8 +27,10 @@ target_ref = "orthanc"
 [backends.dicom_pacs.options]
 aet = "ORTHANC"
 host = "localhost"
-port = 4242
+# Host-side port from the dicom-backend port_block (11200-11299). htest
+# publishes the Orthanc container's DICOM port (4242) here.
+port = 11242
 local_aet = "HARMONY_SCU"
-incoming_store_port = 11112
+incoming_store_port = 11212
 persistent_store_scp = true
 use_tls = false

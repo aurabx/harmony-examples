@@ -232,7 +232,8 @@
     ],
     "directory": "dicom-backend",
     "file": "dicom-backend/pipelines/dicom-backend.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 11200, "end": 11299 }
   },
   "dicom-scp": {
     "name": "DICOM Receiver (SCP)",
