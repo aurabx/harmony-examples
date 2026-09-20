@@ -4,13 +4,13 @@ title = "Transform"
 config = "config.toml"
 
 [harmony.readiness]
-http = "http://127.0.0.1:8083/transform"
+http = "http://127.0.0.1:13000/transform"
 timeout_secs = 30
 
 [[test]]
 name = "POST /transform returns 200 with JSON"
 [test.request]
-url = "http://127.0.0.1:8083/transform"
+url = "http://127.0.0.1:13000/transform"
 method = "POST"
 body = '{"resourceType": "Patient", "id": "123"}'
 [test.request.headers]

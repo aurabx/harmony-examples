@@ -513,7 +513,8 @@
     ],
     "directory": "transform",
     "file": "transform/pipelines/transform-example.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 13000, "end": 13099 }
   },
   "au-erequesting-http-to-fhir": {
     "name": "AU eRequesting: HTTP to FHIR",
