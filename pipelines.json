@@ -443,7 +443,8 @@
     ],
     "directory": "jmix",
     "file": "jmix/pipelines/jmix-performance.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 11600, "end": 11699 }
   },
   "soap-to-json": {
     "name": "SOAP to JSON Bridge",

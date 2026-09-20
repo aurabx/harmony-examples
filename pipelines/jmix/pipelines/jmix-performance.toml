@@ -119,5 +119,5 @@ target_ref = "orthanc"        # Uses target definition from config.toml
 [backends.dicom_pacs.options]
 aet = "ORTHANC"              # Remote AE (Orthanc)
 local_aet = "HARMONY_SCU"    # Our AE title
-incoming_store_port = 11112  # Port Orthanc will push C-STORE to
+incoming_store_port = 11612  # Port Orthanc will push C-STORE to
 persistent_store_scp = true  # keep a persistent C-STORE SCP listening

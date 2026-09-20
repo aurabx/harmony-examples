@@ -1,32 +1,43 @@
 title = "JMIX"
 
+# Orthanc backs the JMIX pipeline so C-FIND / C-MOVE issued by the dicom_scu
+# backend have a real PACS to talk to. htest owns the container lifecycle;
+# setup.sh only validates tools. Host-side ports fit the pipeline's port_block
+# (11600-11699 in pipelines.json), so container 4242/8042 map to host
+# 11642/11680.
+#
+# ORTHANC__DICOM_MODALITIES lets Orthanc address the Harmony C-STORE SCP that
+# jmix_builder brings up on incoming_store_port=11612. When jmix triggers a
+# C-MOVE with destination HARMONY_SCU, Orthanc pushes back to host:11612.
+# ORTHANC__DICOM_ALWAYS_ALLOW_FIND allows the C-FIND phase from HARMONY_SCU
+# without an explicit modality registration for the SCU role.
 [[service]]
 name = "orthanc"
 docker_image = "orthancteam/orthanc:latest"
 docker_name = "harmony-jmix-orthanc"
-docker_ports = ["4242:4242", "8042:8042"]
+docker_ports = ["11642:4242", "11680:8042"]
+
 [service.docker_env]
 ORTHANC__DICOM_AET = "ORTHANC"
 ORTHANC__OVERWRITE_INSTANCES = "true"
 ORTHANC__AUTHENTICATION_ENABLED = "false"
+ORTHANC__DICOM_ALWAYS_ALLOW_FIND = "true"
+ORTHANC__DICOM_MODALITIES = '{"HARMONY_SCU":["HARMONY_SCU","host.docker.internal",11612]}'
 
 [service.readiness]
-http = "http://127.0.0.1:8042/system"
-timeout_secs = 30
+http = "http://127.0.0.1:11680/system"
+timeout_secs = 60
 
 [harmony]
 config = "config.toml"
 
 [harmony.readiness]
-# GET /jmix/api/jmix with no studyInstanceUid returns 400 by design.
-# Any HTTP response proves the process is bound; the [[test]] block
-# below exercises the real success path with a query parameter.
-http = "http://127.0.0.1:8084/jmix/api/jmix"
+# GET /jmix/api/jmix with no studyInstanceUid returns 400 by design. Any HTTP
+# response proves the process is bound; hooks/tests.sh exercises the real
+# success path with a seeded study and a query parameter.
+http = "http://127.0.0.1:11684/jmix/api/jmix"
 timeout_secs = 60
 
-[[test]]
-name = "GET /jmix/api/jmix returns 200 or 404"
-[test.request]
-url = "http://127.0.0.1:8084/jmix/api/jmix?studyInstanceUid=1.2.3.test"
-[test.expect]
-status = [200, 404]
+[hooks]
+setup = "hooks/setup.sh"
+tests = "hooks/tests.sh"
