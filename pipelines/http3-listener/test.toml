@@ -2,24 +2,24 @@ title = "HTTP/3 Listener"
 
 [[service]]
 name = "backend"
-command = ["python3", "-m", "http.server", "9002"]
+command = ["python3", "-m", "http.server", "12802"]
 workdir = "tmp/backend"
 
 [service.readiness]
-http = "http://127.0.0.1:9002/"
+http = "http://127.0.0.1:12802/"
 timeout_secs = 15
 
 [harmony]
 config = "config.toml"
 
 [harmony.readiness]
-http = "http://127.0.0.1:8080/api"
+http = "http://127.0.0.1:12800/api"
 timeout_secs = 30
 
 [[test]]
 name = "GET /api returns 200 over HTTP/1.1 or HTTP/2"
 [test.request]
-url = "http://127.0.0.1:8080/api"
+url = "http://127.0.0.1:12800/api"
 [test.expect]
 status = 200
 

@@ -19,7 +19,7 @@ interface = "wg0"
 # Optional: Also enable HTTP/1.x listener on same network
 [network.http3_net.http]
 bind_address = "127.0.0.1"
-bind_port = 8080
+bind_port = 12800
 
 # HTTP/3 (QUIC) listener - receives incoming HTTP/3 connections
 [network.http3_net.http3]
@@ -60,6 +60,6 @@ module = ""
 #-------------------------
 [targets.http_backend]
 connection.host = "localhost"
-connection.port = 9002
+connection.port = 12802
 connection.protocol = "http"
 timeout_secs = 60

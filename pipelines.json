@@ -173,7 +173,8 @@
     "directory": "http3-listener",
     "file": "http3-listener/pipelines/http3-listener.toml",
     "type": "pipeline",
-    "since": "0.11"
+    "since": "0.11",
+    "port_block": { "start": 12800, "end": 12899 }
   },
   "dicom-cstore-to-filesystem": {
     "name": "DICOM C-STORE to Filesystem",

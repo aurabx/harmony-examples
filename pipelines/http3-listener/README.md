@@ -47,9 +47,9 @@ To use this pipeline in your Harmony deployment, follow the [Adding Pipelines gu
 
 - **Proxy ID**: `harmony-http3-listener`
 - **HTTP/3 Listener**: `0.0.0.0:443` (UDP/QUIC)
-- **HTTP Listener**: `127.0.0.1:8080` (TCP, optional fallback)
+- **HTTP Listener**: `127.0.0.1:12800` (TCP, optional fallback)
 - **Endpoint Path**: `/api`
-- **Backend**: HTTP connection to `localhost:9000`
+- **Backend**: HTTP connection to `localhost:12802`
 - **Log File**: `./tmp/harmony_http3_listener.log`
 
 ### HTTP/3 Network Configuration
@@ -82,7 +82,7 @@ key_path = "./certs/server.key"    # TLS private key (PEM)
 2. Start a backend HTTP server (for testing):
    ```bash
    # Simple Python server
-   python3 -m http.server 9000
+   python3 -m http.server 12802
    ```
 
 3. From the project root, run Harmony:
@@ -92,7 +92,7 @@ key_path = "./certs/server.key"    # TLS private key (PEM)
 
 4. The service will start with:
    - HTTP/3 on UDP port 443
-   - HTTP/1.x on TCP port 8080 (fallback)
+   - HTTP/1.x on TCP port 12800 (fallback)
 
 ## Testing
 
@@ -112,7 +112,7 @@ curl --http3 -k -X POST https://localhost:443/api/resource \
 
 ```bash
 # Standard HTTP request
-curl http://127.0.0.1:8080/api
+curl http://127.0.0.1:12800/api
 ```
 
 ### Expected Behavior
@@ -131,7 +131,7 @@ This example shows that a single network can serve both HTTP/1.x and HTTP/3:
 # TCP-based HTTP/1.x and HTTP/2
 [network.http3_net.http]
 bind_address = "127.0.0.1"
-bind_port = 8080
+bind_port = 12800
 
 # UDP-based HTTP/3 (QUIC)
 [network.http3_net.http3]
