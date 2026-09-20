@@ -858,7 +858,8 @@
     ],
     "directory": "http-with-middleware",
     "file": "http-with-middleware/pipelines/pipeline.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 12400, "end": 12499 }
   },
   "dicom-ai": {
     "name": "DICOM to AI Gateway",

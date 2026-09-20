@@ -43,7 +43,7 @@ interface = "eth0"
 
 [network.default.http]
 bind_address = "0.0.0.0"
-bind_port = 8080
+bind_port = 12480
 
 [network.management]
 enable_wireguard = false
@@ -51,7 +51,7 @@ interface = "eth0"
 
 [network.management.http]
 bind_address = "127.0.0.1"
-bind_port = 9090
+bind_port = 12490
 
 # ==============================================================================
 # MANAGEMENT API
@@ -113,6 +113,6 @@ module = ""
 
 [targets.local_test_server]
 connection.host = "127.0.0.1"
-connection.port = 8888
+connection.port = 12488
 connection.protocol = "http"
 timeout_secs = 60
