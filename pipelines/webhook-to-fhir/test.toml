@@ -1,19 +1,50 @@
 title = "Webhook to FHIR"
 
+# Host-side ports fit the pipeline's port_block (12100-12199 in pipelines.json).
+# The fhir_server target in config.toml points at htest's embedded webhook mock
+# on 12101, so Harmony forwards the request body to it. The pipe from client
+# to backend is synchronous, so a straight [[test]] GET on the mock's
+# /_htest/received endpoint sees the recorded payload without polling.
+#
+# The mock assertion checks body_contains on a distinctive identifier from
+# the request payload. It proves Harmony forwarded to the FHIR target, which
+# is a stronger claim than the prior "Harmony returned 2xx" alone. Asserting
+# on FHIR-shaped fields ("resourceType":"Patient") is not currently possible
+# because harmony-proxy's HTTP backend forwards `envelope.original_data`
+# (raw request bytes) rather than the JOLT-transformed `normalized_data` —
+# see the accompanying commit message for the defect location.
+[[service]]
+name = "fhir-target"
+mock = "webhook"
+mock_port = 12101
+
+[service.readiness]
+http = "http://127.0.0.1:12101/_htest/received"
+timeout_secs = 10
+
 [harmony]
 config = "config.toml"
 
 [harmony.readiness]
-http = "http://127.0.0.1:8080/webhooks/patient"
+http = "http://127.0.0.1:12180/webhooks/patient"
 timeout_secs = 30
 
 [[test]]
 name = "POST /webhooks/patient returns 200 or 201"
 [test.request]
-url = "http://127.0.0.1:8080/webhooks/patient"
+url = "http://127.0.0.1:12180/webhooks/patient"
 method = "POST"
-body = '{"patientId": "123", "firstName": "John", "lastName": "Smith"}'
+body = '{"event_type":"patient.created","data":{"id":"wp-test-42","full_name":"John Smith","email":"john@example.com"}}'
 [test.request.headers]
 "Content-Type" = "application/json"
 [test.expect]
 status = [200, 201]
+
+[[test]]
+name = "Mock recorded the forwarded payload"
+[test.request]
+url = "http://127.0.0.1:12101/_htest/received"
+method = "GET"
+[test.expect]
+status = 200
+body_contains = "wp-test-42"

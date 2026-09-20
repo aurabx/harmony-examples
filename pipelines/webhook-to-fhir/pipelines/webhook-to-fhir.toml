@@ -96,8 +96,8 @@ path_prefix = "/webhooks/lab"
 # ==============================================================================
 
 [backends.fhir_backend]
-service = "echo"
-# For production, use: target_ref = "fhir_server"
+service = "http"
+target_ref = "fhir_server"
 
 # ==============================================================================
 # Middleware - Logging

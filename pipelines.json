@@ -987,7 +987,8 @@
     ],
     "directory": "webhook-to-fhir",
     "file": "webhook-to-fhir/pipelines/webhook-to-fhir.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 12100, "end": 12199 }
   },
   "mcp-to-http": {
     "name": "MCP to HTTP Bridge",
