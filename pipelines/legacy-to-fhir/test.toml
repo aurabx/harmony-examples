@@ -4,20 +4,20 @@ title = "Legacy to FHIR"
 config = "config.toml"
 
 [harmony.readiness]
-http = "http://127.0.0.1:8080/api/patients"
+http = "http://127.0.0.1:12900/api/patients"
 timeout_secs = 30
 
 [[test]]
 name = "GET /api/patients returns 200"
 [test.request]
-url = "http://127.0.0.1:8080/api/patients"
+url = "http://127.0.0.1:12900/api/patients"
 [test.expect]
 status = 200
 
 [[test]]
 name = "POST /api/patients creates patient and returns 200 or 201"
 [test.request]
-url = "http://127.0.0.1:8080/api/patients"
+url = "http://127.0.0.1:12900/api/patients"
 method = "POST"
 body = '{"patientId": "P001", "firstName": "Jane", "lastName": "Doe", "dob": "1990-01-15"}'
 [test.request.headers]

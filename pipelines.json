@@ -961,7 +961,8 @@
     ],
     "directory": "legacy-to-fhir",
     "file": "legacy-to-fhir/pipelines/legacy-to-fhir.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 12900, "end": 12999 }
   },
   "webhook-to-fhir": {
     "name": "Webhook to FHIR",

@@ -12,7 +12,7 @@
 #   4. Transform FHIR response back to legacy JSON format
 #
 # Test (with echo backend):
-#   curl -X POST http://127.0.0.1:8080/api/patients \
+#   curl -X POST http://127.0.0.1:12900/api/patients \
 #     -H "Content-Type: application/json" \
 #     -d '{"patient_id":"123","first_name":"John","last_name":"Smith","dob":"1990-01-15","gender":"M"}'
 #
