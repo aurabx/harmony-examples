@@ -92,7 +92,7 @@ pub async fn run_pipeline(
             continue;
         }
 
-        let svc = start_service(service, pipeline_dir, &tmp_dir).await
+        let svc = start_service(service, pipeline_dir, &tmp_dir, harmony_bin).await
             .map_err(|e| anyhow::anyhow!("Failed to start service '{}': {}", service.name, e))?;
         report::print_ok(&format!("'{}' started", service.name));
 

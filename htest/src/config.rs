@@ -69,7 +69,13 @@ fn default_timeout() -> u64 {
 }
 
 /// A background service to start before running tests.
+///
+/// Exactly one service kind must be set: `command`, `docker_image`, `mock`,
+/// or `harmony_config`. The choice is enforced at parse time via
+/// `ServiceConfigRaw::try_into` — any other combination is a config error, not
+/// a runtime surprise.
 #[derive(Debug, Deserialize)]
+#[serde(try_from = "ServiceConfigRaw")]
 pub struct ServiceConfig {
     /// Identifier used in log output.
     pub name: String,
@@ -81,7 +87,6 @@ pub struct ServiceConfig {
     pub workdir: Option<String>,
 
     /// Environment variables for the process.
-    #[serde(default)]
     pub env: HashMap<String, String>,
 
     /// Pull and run a Docker image.
@@ -91,11 +96,9 @@ pub struct ServiceConfig {
     pub docker_name: Option<String>,
 
     /// Port mappings for Docker in "host:container" format.
-    #[serde(default)]
     pub docker_ports: Vec<String>,
 
     /// Environment variables for the Docker container.
-    #[serde(default)]
     pub docker_env: HashMap<String, String>,
 
     /// Start an embedded mock server by name.
@@ -105,8 +108,76 @@ pub struct ServiceConfig {
     /// Port for the embedded mock server.
     pub mock_port: Option<u16>,
 
+    /// Path to a Harmony config file (relative to the pipeline directory).
+    /// The service is started from the same Harmony binary the main process uses.
+    pub harmony_config: Option<String>,
+
     /// Readiness probe for this service.
     pub readiness: Option<ReadinessProbe>,
+}
+
+/// Wire-shape mirror of `ServiceConfig` used only for deserialization.
+///
+/// Serde deserializes into this raw struct and then `TryFrom` validates that
+/// exactly one service kind is set. Keeping the wire shape here means the
+/// public `ServiceConfig` cannot represent an invalid combination.
+#[derive(Debug, Deserialize)]
+struct ServiceConfigRaw {
+    name: String,
+    command: Option<Vec<String>>,
+    workdir: Option<String>,
+    #[serde(default)]
+    env: HashMap<String, String>,
+    docker_image: Option<String>,
+    docker_name: Option<String>,
+    #[serde(default)]
+    docker_ports: Vec<String>,
+    #[serde(default)]
+    docker_env: HashMap<String, String>,
+    mock: Option<String>,
+    mock_port: Option<u16>,
+    harmony_config: Option<String>,
+    readiness: Option<ReadinessProbe>,
+}
+
+impl TryFrom<ServiceConfigRaw> for ServiceConfig {
+    type Error = String;
+
+    fn try_from(raw: ServiceConfigRaw) -> Result<Self, Self::Error> {
+        let kinds = [
+            ("command", raw.command.is_some()),
+            ("docker_image", raw.docker_image.is_some()),
+            ("mock", raw.mock.is_some()),
+            ("harmony_config", raw.harmony_config.is_some()),
+        ];
+        let set: Vec<&str> = kinds.iter().filter_map(|(k, on)| on.then_some(*k)).collect();
+
+        match set.len() {
+            0 => Err(format!(
+                "service '{}' must specify exactly one of: command, docker_image, mock, harmony_config",
+                raw.name
+            )),
+            1 => Ok(ServiceConfig {
+                name: raw.name,
+                command: raw.command,
+                workdir: raw.workdir,
+                env: raw.env,
+                docker_image: raw.docker_image,
+                docker_name: raw.docker_name,
+                docker_ports: raw.docker_ports,
+                docker_env: raw.docker_env,
+                mock: raw.mock,
+                mock_port: raw.mock_port,
+                harmony_config: raw.harmony_config,
+                readiness: raw.readiness,
+            }),
+            _ => Err(format!(
+                "service '{}' sets more than one service kind ({}); pick exactly one of: command, docker_image, mock, harmony_config",
+                raw.name,
+                set.join(", ")
+            )),
+        }
+    }
 }
 
 /// A single HTTP test case.
@@ -216,4 +287,114 @@ pub struct HooksConfig {
 
     /// Script to run during cleanup (after everything else). Optional.
     pub teardown: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(source: &str) -> Result<TestConfig, toml::de::Error> {
+        toml::from_str::<TestConfig>(source)
+    }
+
+    #[test]
+    fn parses_harmony_config_service() {
+        let src = r#"
+[harmony]
+config = "config-a/harmony-config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:11114"
+
+[[service]]
+name = "harmony-b"
+harmony_config = "config-b/harmony-config.toml"
+
+[service.readiness]
+tcp = "127.0.0.1:18080"
+"#;
+        let cfg = parse(src).expect("parse should succeed");
+        assert_eq!(cfg.service.len(), 1);
+        let svc = &cfg.service[0];
+        assert_eq!(svc.name, "harmony-b");
+        assert_eq!(svc.harmony_config.as_deref(), Some("config-b/harmony-config.toml"));
+        assert!(svc.command.is_none());
+        assert!(svc.docker_image.is_none());
+        assert!(svc.mock.is_none());
+    }
+
+    #[test]
+    fn rejects_harmony_config_combined_with_command() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[service]]
+name = "conflict"
+harmony_config = "config-b/harmony-config.toml"
+command = ["/bin/true"]
+"#;
+        let err = parse(src).expect_err("mutual exclusion must fail parsing");
+        let msg = err.to_string();
+        assert!(msg.contains("more than one service kind"), "unexpected error: {}", msg);
+        assert!(msg.contains("harmony_config"), "error should name the offending fields: {}", msg);
+        assert!(msg.contains("command"), "error should name the offending fields: {}", msg);
+    }
+
+    #[test]
+    fn rejects_harmony_config_combined_with_docker_image() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[service]]
+name = "conflict"
+harmony_config = "config-b/harmony-config.toml"
+docker_image = "orthanc/orthanc"
+docker_name = "orthanc"
+"#;
+        let err = parse(src).expect_err("mutual exclusion must fail parsing");
+        assert!(err.to_string().contains("more than one service kind"));
+    }
+
+    #[test]
+    fn rejects_harmony_config_combined_with_mock() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[service]]
+name = "conflict"
+harmony_config = "config-b/harmony-config.toml"
+mock = "webhook"
+mock_port = 9999
+"#;
+        let err = parse(src).expect_err("mutual exclusion must fail parsing");
+        assert!(err.to_string().contains("more than one service kind"));
+    }
+
+    #[test]
+    fn rejects_service_with_no_kind() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[service]]
+name = "empty"
+"#;
+        let err = parse(src).expect_err("service with no kind must fail parsing");
+        assert!(err.to_string().contains("must specify exactly one"));
+    }
 }

@@ -216,7 +216,29 @@ pub async fn start_service(
     service: &ServiceConfig,
     pipeline_dir: &Path,
     tmp_dir: &Path,
+    harmony_bin: &str,
 ) -> Result<RunningService> {
+    if let Some(harmony_config) = &service.harmony_config {
+        let config_path = pipeline_dir.join(harmony_config);
+        if !config_path.exists() {
+            anyhow::bail!(
+                "Service '{}' harmony_config not found: {}",
+                service.name,
+                config_path.display()
+            );
+        }
+
+        let log_path = tmp_dir.join(format!("{}.log", service.name));
+        let mut cmd = Command::new(harmony_bin);
+        cmd.arg("--config")
+            .arg(&config_path)
+            .current_dir(pipeline_dir)
+            .envs(&service.env);
+
+        let process = ManagedProcess::spawn_with_log(&service.name, &log_path, &mut cmd).await?;
+        return Ok(RunningService::Process(process));
+    }
+
     if let Some(image) = &service.docker_image {
         let container_name = service
             .docker_name
@@ -259,7 +281,7 @@ pub async fn start_service(
     }
 
     anyhow::bail!(
-        "Service '{}' must specify one of: command, docker_image, mock",
+        "Service '{}' must specify one of: command, docker_image, mock, harmony_config",
         service.name
     )
 }
@@ -297,17 +319,15 @@ pub async fn run_hook(script_path: &Path, pipeline_dir: &Path, tmp_dir: &Path) -
 
 /// Resolve the `harmony` binary to test against.
 ///
-/// If `HARMONY_BIN` is set it is used verbatim and nothing is built — an explicit
-/// escape hatch for CI or a prebuilt binary. Otherwise harmony-proxy is built
-/// fresh (debug) and the freshly built binary is returned, so tests never run
-/// against a stale installed binary (AURA-2392).
+/// harmony-proxy is built fresh (debug) every run and the freshly built binary
+/// is returned, so tests never run against a stale installed binary (AURA-2392).
+/// Every service that needs Harmony (including the `harmony_config` service
+/// kind) uses this same binary, so all Harmony processes in a run come from
+/// the same build.
 ///
-/// `examples_dir` is the harmony-examples root; harmony-proxy is expected as its
-/// sibling, overridable via `HARMONY_PROXY_DIR`.
+/// `examples_dir` is the harmony-examples root; harmony-proxy is expected as
+/// its sibling, overridable via `HARMONY_PROXY_DIR`.
 pub async fn resolve_harmony_bin(examples_dir: &Path) -> Result<String> {
-    if let Ok(explicit) = std::env::var("HARMONY_BIN") {
-        return Ok(explicit);
-    }
     let proxy_dir = harmony_proxy_dir(examples_dir)?;
     let bin = build_harmony(&proxy_dir).await?;
     Ok(bin.to_string_lossy().into_owned())
@@ -338,8 +358,7 @@ fn harmony_proxy_dir(examples_dir: &Path) -> Result<PathBuf> {
 
     if !candidate.is_dir() {
         anyhow::bail!(
-            "harmony-proxy not found at '{}'. Set HARMONY_PROXY_DIR to its path, \
-             or HARMONY_BIN to a prebuilt binary.",
+            "harmony-proxy not found at '{}'. Set HARMONY_PROXY_DIR to its path.",
             candidate.display()
         );
     }
