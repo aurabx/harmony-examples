@@ -1,61 +1,73 @@
-#!/bin/bash
-# JMIX backend integration tests
-# Tests the POST → GET manifest → GET envelope → query-by-study-uid flow
-set -e
+#!/usr/bin/env bash
+# JMIX Backend integration tests.
+#
+# The pipeline forwards HTTP JMIX operations to an upstream JMIX server.
+# The upstream here is htest's embedded jmix mock; the mock stores whichever
+# ZIP was last POSTed and returns it on GET /api/jmix?studyInstanceUid=<UID>.
+#
+# Flow:
+#   1. POST the seeded envelope ZIP through Harmony to the upstream mock.
+#   2. Query by studyInstanceUid through Harmony and assert 200.
+#   3. Unzip payload/metadata.json from the response and assert the seeded
+#      study UID appears — that is the "body_contains study UID" check for
+#      a ZIP-shaped response.
+set -uo pipefail
 
-HARMONY_PORT=8085
-MOCK_PORT=9999
-PASS=0
-FAIL=0
+source "$HTEST_LIB"
 
-pass() { echo "  ✓ $1"; PASS=$((PASS+1)); }
-fail() { echo "  ✗ $1"; FAIL=$((FAIL+1)); }
+HARMONY_HTTP_PORT=11985
+MOCK_JMIX_PORT=11999
 
-# Test 1: POST envelope
-echo "Test 1: POST JMIX envelope"
-RESPONSE=$(curl -s -w "\n%{http_code}" -X POST \
+[ -n "${TMP_DIR:-}" ] || fail "TMP_DIR is not set. Run this hook through htest."
+[ -n "${PIPELINE_DIR:-}" ] || fail "PIPELINE_DIR is not set. Run this hook through htest."
+
+require_tools curl unzip jq
+
+wait_for_http "http://127.0.0.1:${MOCK_JMIX_PORT}/api/jmix/stats" 30
+
+STUDY_UID=$(study_uid)
+echo "Study UID: $STUDY_UID"
+
+[ -s "$TMP_DIR/test-envelope.zip" ] || fail "Seeded envelope ZIP missing: $TMP_DIR/test-envelope.zip. Did setup.sh run?"
+
+FAILED=0
+report_fail() { printf 'FAIL: %s\n' "$*" >&2; FAILED=1; }
+
+# Seed via POST through Harmony. The pipeline should forward this to the
+# mock, which stores it and returns it on the next GET by study UID.
+echo "Test 1: POST JMIX envelope through Harmony"
+POST_STATUS=$(curl -sS -o "$TMP_DIR/post_response.json" -w "%{http_code}" \
+    -X POST \
     -H "Content-Type: application/zip" \
     --data-binary "@$TMP_DIR/test-envelope.zip" \
-    "http://127.0.0.1:$HARMONY_PORT/jmix/api/jmix")
-HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
-BODY=$(echo "$RESPONSE" | sed '$d')
-
-if [ "$HTTP_CODE" = "201" ] || [ "$HTTP_CODE" = "200" ]; then
-    pass "POST returned HTTP $HTTP_CODE"
-    UPLOADED_ID=$(echo "$BODY" | python3 -c "import sys,json; print(json.load(sys.stdin).get('id',''))" 2>/dev/null || echo "")
+    "http://127.0.0.1:${HARMONY_HTTP_PORT}/jmix/api/jmix" \
+    2>"$TMP_DIR/post_curl.err")
+if [ "$POST_STATUS" != "200" ] && [ "$POST_STATUS" != "201" ]; then
+    report_fail "POST returned HTTP $POST_STATUS (see tmp/post_response.json, tmp/post_curl.err)"
 else
-    fail "POST returned HTTP $HTTP_CODE (expected 201)"
+    pass "POST accepted with HTTP $POST_STATUS"
 fi
 
-# Test 2: GET manifest
-if [ -n "$UPLOADED_ID" ]; then
-    echo "Test 2: GET envelope manifest"
-    HTTP_CODE=$(curl -s -w "%{http_code}" -o /dev/null \
-        "http://127.0.0.1:$HARMONY_PORT/jmix/api/jmix/$UPLOADED_ID/manifest")
-    [ "$HTTP_CODE" = "200" ] && pass "GET manifest returned 200" || fail "GET manifest returned $HTTP_CODE"
-fi
-
-# Test 3: GET full envelope (ZIP)
-if [ -n "$UPLOADED_ID" ]; then
-    echo "Test 3: GET full envelope as ZIP"
-    DOWNLOAD="$TMP_DIR/downloaded.zip"
-    HTTP_CODE=$(curl -s -w "%{http_code}" -o "$DOWNLOAD" \
-        -H "Accept: application/zip" \
-        "http://127.0.0.1:$HARMONY_PORT/jmix/api/jmix/$UPLOADED_ID")
-    if [ "$HTTP_CODE" = "200" ] && [ -s "$DOWNLOAD" ]; then
-        pass "GET envelope returned 200 with non-empty body"
+# Query by study UID through Harmony. The mock returns the last uploaded
+# ZIP regardless of the query value, so this exercises Harmony's forwarding
+# path end-to-end. The response body is the ZIP we just POSTed, whose
+# payload/metadata.json carries the study UID we seeded.
+echo "Test 2: GET /jmix/api/jmix?studyInstanceUid=<seeded UID>"
+GET_STATUS=$(curl -sS -o "$TMP_DIR/jmix_response.zip" -w "%{http_code}" \
+    -H "Accept: application/zip" \
+    "http://127.0.0.1:${HARMONY_HTTP_PORT}/jmix/api/jmix?studyInstanceUid=${STUDY_UID}" \
+    2>"$TMP_DIR/get_curl.err")
+if [ "$GET_STATUS" != "200" ]; then
+    report_fail "GET returned HTTP $GET_STATUS (see tmp/jmix_response.zip, tmp/get_curl.err)"
+else
+    if ! unzip -p "$TMP_DIR/jmix_response.zip" payload/metadata.json \
+            > "$TMP_DIR/jmix_metadata.json" 2>"$TMP_DIR/jmix_unzip.err"; then
+        report_fail "GET response is not a valid ZIP containing payload/metadata.json (see tmp/jmix_response.zip, tmp/jmix_unzip.err)"
+    elif grep -q -F "$STUDY_UID" "$TMP_DIR/jmix_metadata.json"; then
+        pass "GET returned 200 and metadata.json contains $STUDY_UID"
     else
-        fail "GET envelope returned $HTTP_CODE or empty body"
+        report_fail "GET metadata.json did not contain $STUDY_UID (see tmp/jmix_metadata.json)"
     fi
 fi
 
-# Test 4: Query by study UID
-echo "Test 4: GET by studyInstanceUid"
-QUERY="$TMP_DIR/query-result.zip"
-HTTP_CODE=$(curl -s -w "%{http_code}" -o "$QUERY" \
-    "http://127.0.0.1:$HARMONY_PORT/jmix/api/jmix?studyInstanceUid=1.2.3.4.5.test")
-[ "$HTTP_CODE" = "200" ] && pass "Query by studyInstanceUid returned 200" || fail "Query returned $HTTP_CODE"
-
-echo ""
-echo "Results: $PASS passed, $FAIL failed"
-[ $FAIL -eq 0 ]
+exit "$FAILED"

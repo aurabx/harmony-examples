@@ -724,7 +724,8 @@
     ],
     "directory": "jmix-backend",
     "file": "jmix-backend/pipelines/jmix-backend.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 11900, "end": 11999 }
   },
   "dicom-to-jmix": {
     "name": "DICOM C-STORE to JMIX",

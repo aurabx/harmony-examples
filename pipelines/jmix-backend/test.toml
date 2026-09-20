@@ -1,24 +1,31 @@
 title = "JMIX Backend"
 
+# The upstream JMIX server is htest's embedded mock. The mock accepts POSTed
+# envelopes and returns the last one on GET /api/jmix, which is enough to
+# prove the Harmony HTTP-in HTTP-out forwarding path. Port fits the
+# pipeline's port_block (11900-11999 in pipelines.json).
 [[service]]
 name = "upstream-jmix"
 mock = "jmix"
-mock_port = 9999
+mock_port = 11999
 
 [service.readiness]
-http = "http://127.0.0.1:9999/api/jmix/stats"
+http = "http://127.0.0.1:11999/api/jmix/stats"
 timeout_secs = 10
 
 [harmony]
+# Runtime-generated config that points at the embedded mock. setup.sh writes
+# it and pins the HTTP port to the port_block.
 config = "tmp/test-config.toml"
 
 [harmony.readiness]
-http = "http://127.0.0.1:8085/"
-http_status = [200, 404, 403]
+# GET /jmix/api/jmix without a studyInstanceUid returns an error via the
+# forwarding path. Any HTTP response proves the process is bound;
+# hooks/tests.sh exercises the real POST-then-GET flow.
+http = "http://127.0.0.1:11985/jmix/api/jmix"
+http_status = [200, 400, 404, 403, 415]
 timeout_secs = 30
 
 [hooks]
 setup = "hooks/setup.sh"
 tests = "hooks/tests.sh"
-
-# Note: setup.sh generates tmp/test-config.toml pointing Harmony at the embedded mock
