@@ -1,25 +1,30 @@
 title = "Webhook Middleware"
 
+# Host-side ports fit the pipeline's port_block (12000-12099 in pipelines.json).
+# The webhook middleware in harmony-proxy fires its POSTs from tokio::spawn, so
+# the mock recording can lag the client response. hooks/tests.sh polls the
+# mock's /_htest/received endpoint until the distinctive extra id from
+# set_webhook_metadata.json appears.
 [[service]]
 name = "webhook-receiver"
 mock = "webhook"
-mock_port = 9001
+mock_port = 12001
 
 [service.readiness]
-http = "http://127.0.0.1:9001/_htest/received"
+http = "http://127.0.0.1:12001/_htest/received"
 timeout_secs = 10
 
 [harmony]
 config = "config.toml"
 
 [harmony.readiness]
-http = "http://127.0.0.1:8080/"
+http = "http://127.0.0.1:12080/"
 timeout_secs = 30
 
 [[test]]
 name = "POST /echo triggers webhook and returns 200"
 [test.request]
-url = "http://127.0.0.1:8080/echo"
+url = "http://127.0.0.1:12080/echo"
 method = "POST"
 body = '{"hello": "world"}'
 [test.request.headers]
@@ -27,3 +32,6 @@ body = '{"hello": "world"}'
 "Authorization" = "Bearer inbound-token"
 [test.expect]
 status = 200
+
+[hooks]
+tests = "hooks/tests.sh"

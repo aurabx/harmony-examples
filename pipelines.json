@@ -593,7 +593,8 @@
     "directory": "webhook",
     "file": "webhook/pipelines/webhook.toml",
     "type": "pipeline",
-    "since": "0.11"
+    "since": "0.11",
+    "port_block": { "start": 12000, "end": 12099 }
   },
   "santas-workshop": {
     "name": "Santa's Workshop",
