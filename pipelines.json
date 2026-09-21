@@ -417,7 +417,8 @@
     "prerequisites": [],
     "directory": "content-types",
     "file": "content-types/pipelines/multi-content.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 13200, "end": 13299 }
   },
   "jmix": {
     "name": "JMIX to DICOM",

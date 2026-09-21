@@ -1,0 +1,70 @@
+title = "Content Types"
+
+# The pipeline's content_type_filter rule allows JSON, XML, CSV, form,
+# multipart, and text/plain, and denies everything else. The rate_limit
+# rule caps at 200 requests per 60 seconds per client IP. This test
+# suite covers one accept per JSON/XML, one reject for an unlisted type,
+# and delegates the rate-limit assertion to hooks/tests.sh (which needs
+# a burst loop [[test]] cannot express).
+#
+# echo-server.py stands in for the httpbin.org backend from config.toml
+# so tests do not depend on the public internet. The [[service]] block
+# starts it on the port_block (13200-13299) and hooks/setup.sh writes
+# tmp/test-config.toml that retargets the httpbin target at 127.0.0.1.
+
+[[service]]
+name = "echo-server"
+command = ["python3", "-u", "echo-server.py", "13288"]
+
+[service.readiness]
+http = "http://127.0.0.1:13288/health"
+timeout_secs = 15
+
+[harmony]
+config = "tmp/test-config.toml"
+
+[harmony.readiness]
+# GET / has no matching endpoint (pipeline binds /api). Any HTTP response
+# proves Harmony is listening; the [[test]] cases below hit the real path.
+http = "http://127.0.0.1:13280/"
+http_status = [200, 400, 403, 404, 405, 415]
+timeout_secs = 30
+
+[[test]]
+name = "POST /api with application/json is accepted and echoed"
+[test.request]
+url = "http://127.0.0.1:13280/api"
+method = "POST"
+body = '{"name":"Alice"}'
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+status = 200
+body_contains = "application/json"
+
+[[test]]
+name = "POST /api with application/xml is accepted and echoed"
+[test.request]
+url = "http://127.0.0.1:13280/api"
+method = "POST"
+body = "<probe><kind>content-types-xml</kind></probe>"
+[test.request.headers]
+"Content-Type" = "application/xml"
+[test.expect]
+status = 200
+body_contains = "application/xml"
+
+[[test]]
+name = "POST /api with unknown content-type is rejected with 415"
+[test.request]
+url = "http://127.0.0.1:13280/api"
+method = "POST"
+body = "arbitrary payload"
+[test.request.headers]
+"Content-Type" = "application/x-not-a-real-type"
+[test.expect]
+status = 415
+
+[hooks]
+setup = "hooks/setup.sh"
+tests = "hooks/tests.sh"
