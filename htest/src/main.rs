@@ -401,11 +401,39 @@ fn run_lint(examples_dir: &Path) -> ExitCode {
         }
     };
 
+    // Two catalog entries may share one pipeline directory (e.g. the pair
+    // au-erequesting-http-to-fhir + au-erequesting-fhir-to-http both point at
+    // pipelines/au-erequesting). Loading each entry independently would double-
+    // count the same test.toml's port bindings and fire a spurious DuplicatePort
+    // finding. Dedupe by canonical pipeline directory. When two entries share a
+    // directory, prefer the one that declares a port_block so the block is
+    // honoured; otherwise the first entry in alphabetical (BTreeMap) order wins.
     let mut inputs: Vec<lint::ExampleInput> = Vec::new();
+    let mut seen_dirs: std::collections::HashMap<PathBuf, usize> =
+        std::collections::HashMap::new();
     for (id, entry) in &registry {
         let dir = examples_dir.join("pipelines").join(&entry.directory);
+        let canonical = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+        if let Some(&existing_idx) = seen_dirs.get(&canonical) {
+            // Already have an input for this directory. Upgrade it if the new
+            // entry has a port_block and the existing one does not.
+            if inputs[existing_idx].port_block.is_none() && entry.port_block.is_some() {
+                match lint::load_example(id, &dir, entry.port_block) {
+                    Ok(Some(input)) => inputs[existing_idx] = input,
+                    Ok(None) => {}
+                    Err(e) => {
+                        eprintln!("{} {}", "error:".red().bold(), e);
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            continue;
+        }
         match lint::load_example(id, &dir, entry.port_block) {
-            Ok(Some(input)) => inputs.push(input),
+            Ok(Some(input)) => {
+                seen_dirs.insert(canonical, inputs.len());
+                inputs.push(input);
+            }
             Ok(None) => continue, // no test.toml — out of scope for the lint
             Err(e) => {
                 eprintln!("{} {}", "error:".red().bold(), e);

@@ -543,7 +543,11 @@
     ],
     "directory": "au-erequesting",
     "file": "au-erequesting/pipelines/http-to-fhir.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": {
+      "start": 13100,
+      "end": 13199
+    }
   },
   "au-erequesting-fhir-to-http": {
     "name": "AU eRequesting: FHIR to HTTP",
@@ -572,7 +576,11 @@
     ],
     "directory": "au-erequesting",
     "file": "au-erequesting/pipelines/fhir-to-http.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": {
+      "start": 13100,
+      "end": 13199
+    }
   },
   "webhook": {
     "name": "Webhook Middleware",
