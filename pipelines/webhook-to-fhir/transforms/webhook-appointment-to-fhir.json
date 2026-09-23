@@ -1,111 +1,85 @@
 [
   {
-    "comment": "Extract appointment data from webhook payload",
+    "comment": "Harmony calls this spec with {\"data\": <request body>, \"context\": {...}} and forwards the output's data field, so the webhook payload sits at data.data. Shift literals (#value) cannot contain dots, and harmony-jolt 0.7.0 default turns array literals into index-keyed objects, so URL constants and array values are staged here and placed by the shift.",
+    "operation": "default",
+    "spec": {
+      "consts": {
+        "identifier_system": "http://webhook.source/appointment-id",
+        "service_type_system": "http://terminology.hl7.org/CodeSystem/service-type",
+        "profile": "http://hl7.org/fhir/StructureDefinition/Appointment"
+      }
+    }
+  },
+  {
+    "comment": "Map webhook fields to FHIR Appointment fields. Participants are keyed by role so a missing patient or practitioner does not leave a null gap in the participant array.",
     "operation": "shift",
     "spec": {
       "data": {
-        "id": "id",
-        "appointment_id": "id",
-        "patient_id": "patient_ref",
-        "patient_ref": "patient_ref",
-        "practitioner_id": "practitioner_ref",
-        "practitioner_ref": "practitioner_ref",
-        "provider_id": "practitioner_ref",
-        "start_time": "start",
-        "start": "start",
-        "scheduled_at": "start",
-        "end_time": "end",
-        "end": "end",
-        "duration": "minutesDuration",
-        "duration_minutes": "minutesDuration",
-        "status": "status",
-        "appointment_status": "status",
-        "type": "service_type",
-        "service_type": "service_type",
-        "appointment_type": "service_type",
-        "reason": "reason",
-        "description": "description",
-        "notes": "comment"
-      },
-      "event": "event_type",
-      "timestamp": "meta_timestamp"
-    }
-  },
-  {
-    "comment": "Build FHIR Appointment structure",
-    "operation": "shift",
-    "spec": {
-      "id": "identifier[0].value",
-      "status": "status",
-      "service_type": "serviceType[0].coding[0].display",
-      "start": "start",
-      "end": "end",
-      "minutesDuration": "minutesDuration",
-      "patient_ref": "participant[0].actor.reference",
-      "practitioner_ref": "participant[1].actor.reference",
-      "reason": "reasonCode[0].text",
-      "description": "description",
-      "comment": "comment"
-    }
-  },
-  {
-    "comment": "Add FHIR Appointment defaults",
-    "operation": "default",
-    "spec": {
-      "resourceType": "Appointment",
-      "meta": {
-        "profile": [
-          "http://hl7.org/fhir/StructureDefinition/Appointment"
-        ]
-      },
-      "identifier": [
-        {
-          "system": "http://webhook.source/appointment-id"
-        }
-      ],
-      "status": "booked",
-      "serviceType": [
-        {
-          "coding": [
-            {
-              "system": "http://terminology.hl7.org/CodeSystem/service-type"
-            }
-          ]
-        }
-      ],
-      "participant": [
-        {
-          "actor": {
-            "type": "Patient"
+        "data": {
+          "id|appointment_id": {
+            "@": "data.identifier[0].value",
+            "@(3,consts.identifier_system)": "data.identifier[0].system"
           },
-          "required": "required",
-          "status": "accepted"
-        },
-        {
-          "actor": {
-            "type": "Practitioner"
+          "patient_id|patient_ref": {
+            "@": "participant.patient.actor.reference",
+            "#Patient": "participant.patient.actor.type",
+            "#required": "participant.patient.required",
+            "#accepted": "participant.patient.status"
           },
-          "required": "required",
-          "status": "accepted"
+          "practitioner_id|practitioner_ref|provider_id": {
+            "@": "participant.practitioner.actor.reference",
+            "#Practitioner": "participant.practitioner.actor.type",
+            "#required": "participant.practitioner.required",
+            "#accepted": "participant.practitioner.status"
+          },
+          "start_time|start|scheduled_at": "data.start",
+          "end_time|end": "data.end",
+          "duration|duration_minutes": "data.minutesDuration",
+          "status|appointment_status": "data.status",
+          "type|service_type|appointment_type": {
+            "@": "data.serviceType[0].coding[0].display",
+            "@(3,consts.service_type_system)": "data.serviceType[0].coding[0].system"
+          },
+          "reason": "data.reasonCode[0].text",
+          "description": "data.description",
+          "notes": "data.comment"
         }
-      ]
+      },
+      "consts": {
+        "profile": "data.meta.profile[0]"
+      }
     }
   },
   {
-    "comment": "Format participant references",
+    "comment": "Turn each participant id into a literal reference such as Patient/12345. The wildcard only visits participants that exist.",
     "operation": "modify-overwrite-beta",
     "spec": {
       "participant": {
-        "0": {
+        "*": {
           "actor": {
-            "reference": "=concat('Patient/', @(3,participant[0].actor.reference))"
-          }
-        },
-        "1": {
-          "actor": {
-            "reference": "=concat('Practitioner/', @(3,participant[1].actor.reference))"
+            "reference": "=concat(@(1,type),'/',@(1,reference))"
           }
         }
+      }
+    }
+  },
+  {
+    "comment": "Collect the keyed participants into the FHIR participant array.",
+    "operation": "shift",
+    "spec": {
+      "data": "data",
+      "participant": {
+        "*": "data.participant[]"
+      }
+    }
+  },
+  {
+    "comment": "Add FHIR Appointment defaults.",
+    "operation": "default",
+    "spec": {
+      "data": {
+        "resourceType": "Appointment",
+        "status": "booked"
       }
     }
   }

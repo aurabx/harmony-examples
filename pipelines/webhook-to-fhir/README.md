@@ -161,6 +161,8 @@ The patient webhook transform accepts various field naming conventions:
 | `email` | - |
 | `phone` | `mobile` |
 
+`first_name` and `last_name` map to `name[0].given` and `name[0].family`. A single `name` or `full_name` maps to `name[0].text`. The JOLT engine has no string split function, so the transform cannot divide a full name into given and family parts.
+
 **Output**: FHIR Patient resource
 
 ### Appointment Booking

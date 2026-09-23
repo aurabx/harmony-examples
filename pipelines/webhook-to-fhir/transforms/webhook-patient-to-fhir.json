@@ -1,97 +1,69 @@
 [
   {
-    "comment": "Extract patient data from webhook payload",
+    "comment": "Harmony calls this spec with {\"data\": <request body>, \"context\": {...}} and forwards the output's data field, so the webhook payload sits at data.data. Shift literals (#value) cannot contain dots, and harmony-jolt 0.7.0 default turns array literals into index-keyed objects, so URL constants and array values are staged here and placed by the shift.",
+    "operation": "default",
+    "spec": {
+      "consts": {
+        "identifier_system": "http://webhook.source/patient-id",
+        "identifier_type_system": "http://terminology.hl7.org/CodeSystem/v2-0203",
+        "profile": "http://hl7.org/fhir/StructureDefinition/Patient"
+      }
+    }
+  },
+  {
+    "comment": "Map webhook fields to FHIR Patient fields. harmony-jolt has no split function, so full_name maps to HumanName.text; first_name/last_name map to given/family. Telecom entries are keyed by kind so a missing email does not leave a null gap in the telecom array.",
     "operation": "shift",
     "spec": {
       "data": {
-        "id": "id",
-        "external_id": "id",
-        "patient_id": "id",
-        "name": "full_name",
-        "full_name": "full_name",
-        "first_name": "given_name",
-        "given_name": "given_name",
-        "last_name": "family_name",
-        "family_name": "family_name",
-        "email": "telecom[0].value",
-        "phone": "telecom[1].value",
-        "mobile": "telecom[1].value",
-        "dob": "birthDate",
-        "date_of_birth": "birthDate",
-        "birth_date": "birthDate",
-        "gender": "gender",
-        "sex": "gender"
+        "data": {
+          "id|external_id|patient_id": {
+            "@": "data.identifier[0].value",
+            "@(3,consts.identifier_system)": "data.identifier[0].system",
+            "@(3,consts.identifier_type_system)": "data.identifier[0].type.coding[0].system",
+            "#MR": "data.identifier[0].type.coding[0].code"
+          },
+          "name|full_name": "data.name[0].text",
+          "first_name|given_name": "data.name[0].given[0]",
+          "last_name|family_name": "data.name[0].family",
+          "email": {
+            "@": "telecom.email.value",
+            "#email": "telecom.email.system",
+            "#home": "telecom.email.use"
+          },
+          "phone|mobile": {
+            "@": "telecom.phone.value",
+            "#phone": "telecom.phone.system",
+            "#mobile": "telecom.phone.use"
+          },
+          "dob|date_of_birth|birth_date": "data.birthDate",
+          "gender|sex": "data.gender"
+        },
+        "timestamp": "data.meta.lastUpdated",
+        "source": "data.meta.source"
       },
-      "event": "event_type",
-      "event_type": "event_type",
-      "timestamp": "timestamp",
-      "source": "source_system"
+      "consts": {
+        "profile": "data.meta.profile[0]"
+      }
     }
   },
   {
-    "comment": "Parse full name if given/family not provided",
-    "operation": "modify-overwrite-beta",
-    "spec": {
-      "name_parts": "=split(' ', @(1,full_name))"
-    }
-  },
-  {
-    "comment": "Build FHIR Patient structure",
+    "comment": "Collect the keyed telecom entries into the FHIR telecom array.",
     "operation": "shift",
     "spec": {
-      "id": "identifier[0].value",
-      "given_name": "name[0].given[0]",
-      "family_name": "name[0].family",
-      "birthDate": "birthDate",
-      "gender": "gender",
+      "data": "data",
       "telecom": {
-        "*": {
-          "value": "telecom[&1].value"
-        }
-      },
-      "source_system": "meta.source",
-      "timestamp": "meta.lastUpdated"
+        "*": "data.telecom[]"
+      }
     }
   },
   {
-    "comment": "Add FHIR Patient defaults and metadata",
+    "comment": "Add FHIR Patient defaults.",
     "operation": "default",
     "spec": {
-      "resourceType": "Patient",
-      "meta": {
-        "profile": [
-          "http://hl7.org/fhir/StructureDefinition/Patient"
-        ]
-      },
-      "identifier": [
-        {
-          "system": "http://webhook.source/patient-id",
-          "type": {
-            "coding": [
-              {
-                "system": "http://terminology.hl7.org/CodeSystem/v2-0203",
-                "code": "MR"
-              }
-            ]
-          }
-        }
-      ],
-      "name": [
-        {
-          "use": "official"
-        }
-      ],
-      "telecom": [
-        {
-          "system": "email",
-          "use": "home"
-        },
-        {
-          "system": "phone",
-          "use": "mobile"
-        }
-      ],
-      "active": true
+      "data": {
+        "resourceType": "Patient",
+        "active": true
+      }
     }
   }
 ]
