@@ -1,9 +1,11 @@
 title = "MCP to HTTP Bridge"
 
-# The mcp-echo mock accepts POST at /*path and echoes the request body back
-# under a `received` field, so we can assert the tool name in the JSON-RPC
-# `params.name` field appears in the response. Ports live inside the
-# pipeline's port_block (11400-11499 in pipelines.json).
+# The mcp-echo mock accepts POST at /*path and echoes the body it received
+# under a `received` field. mcp_to_http.json maps params.name to `tool` and
+# params.arguments to `parameters`, so each case asserts those fields in the
+# echoed body and asserts the raw JSON-RPC `params` key is gone. A spec that
+# failed or never ran would echo the request unchanged and fail these checks.
+# Ports live inside the pipeline's port_block (11400-11499 in pipelines.json).
 [[service]]
 name = "backend"
 mock = "mcp-echo"
@@ -21,7 +23,7 @@ http = "http://127.0.0.1:11490/mcp"
 timeout_secs = 30
 
 [[test]]
-name = "tools/call get_data echoes tool name"
+name = "tools/call get_data reaches the backend as tool and parameters"
 [test.request]
 url = "http://127.0.0.1:11490/mcp"
 method = "POST"
@@ -30,10 +32,13 @@ body = '{"jsonrpc":"2.0","id":"req-001","method":"tools/call","params":{"name":"
 "Content-Type" = "application/json"
 [test.expect]
 status = 200
-body_contains = "get_data"
+body_contains = '"tool":"get_data"'
+body_not_contains = '"params"'
+json_pointer = "/received/parameters/user_id"
+body_matches = '"parameters":\{"user_id":"12345"\}'
 
 [[test]]
-name = "tools/call create_order echoes tool name"
+name = "tools/call create_order reaches the backend as tool and parameters"
 [test.request]
 url = "http://127.0.0.1:11490/mcp"
 method = "POST"
@@ -42,4 +47,7 @@ body = '{"jsonrpc":"2.0","id":"req-002","method":"tools/call","params":{"name":"
 "Content-Type" = "application/json"
 [test.expect]
 status = 200
-body_contains = "create_order"
+body_contains = '"tool":"create_order"'
+body_not_contains = '"params"'
+json_pointer = "/received/parameters/customer"
+body_matches = '"parameters":\{"customer":"ACME"\}'

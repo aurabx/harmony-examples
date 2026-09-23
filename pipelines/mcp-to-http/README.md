@@ -140,10 +140,24 @@ curl -X POST http://127.0.0.1:8090/mcp \
 
 ## Transform
 
-The JOLT transform (`transforms/mcp-to-http/mcp_to_http.json`) maps MCP fields to HTTP API format:
-- Extracts `method`, `params`, and `id` from MCP request
-- Transforms nested `params.arguments` into HTTP request parameters
-- Preserves `jsonrpc` version for response formatting
+The JOLT transform (`transforms/mcp_to_http.json`) maps MCP fields to HTTP API format:
+- Moves the tool name from `params.name` to `tool`
+- Moves `params.arguments` to `parameters`, the HTTP request parameters
+- Keeps `jsonrpc`, `id` and `method` for response formatting
+
+The request in [MCP Request Format](#mcp-request-format) reaches the backend as:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "request-001",
+  "method": "tools/call",
+  "tool": "get_user",
+  "parameters": {
+    "user_id": "12345"
+  }
+}
+```
 
 ## Security Considerations
 
