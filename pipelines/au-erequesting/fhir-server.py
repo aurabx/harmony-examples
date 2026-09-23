@@ -53,8 +53,12 @@ class FHIRServerHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps(response).encode())
                 return
             
-            # Log the GET query
-            print(f"[INFO] Received GET {parsed_url.path} query")
+            # Log the full query and the body size. A GET should carry no
+            # body; the htest hook asserts both.
+            content_length = int(self.headers.get("Content-Length", 0))
+            if content_length:
+                self.rfile.read(content_length)
+            print(f"[INFO] Received GET {self.path} query with {content_length} body bytes")
             
             # Send successful response
             self.send_response(200)

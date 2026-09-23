@@ -50,8 +50,11 @@ timeout_secs = 30
 # The GET is transformed via http-request-to-fhir.json into a FHIR query
 # path, forwarded to fhir-server.py which returns request.json, and the
 # Bundle is re-shaped by fhir-response-to-http.json into a `tasks` array.
-# These cases mirror the assertions demo-forward.sh printed for the same
-# request.
+# Each case asserts a value the response spec copied out of the first Task
+# in request.json. fhir-server.py returns the raw Bundle, so a response
+# spec that failed (fail_on_error = false) would leave resourceType in the
+# body and none of the mapped keys. hooks/tests.sh checks the FHIR query
+# fhir-server.py received.
 # ------------------------------------------------------------------------
 
 [[test]]
@@ -60,15 +63,16 @@ name = "GET /service-requests returns transformed tasks array"
 url = "http://127.0.0.1:13180/service-requests?type=Task&owner=kioma-pathology"
 [test.expect]
 status = 200
-body_contains = "tasks"
+json_pointer = "/tasks/0/orderId"
+body_not_contains = '"resourceType"'
 
 [[test]]
-name = "Response carries status field extracted from Task.status"
+name = "Response carries status copied from Task.status"
 [test.request]
 url = "http://127.0.0.1:13180/service-requests?type=Task&owner=kioma-pathology"
 [test.expect]
 status = 200
-body_contains = "status"
+body_matches = '"status":"requested"'
 
 [[test]]
 name = "Response carries patientRef from Task.for.reference"
@@ -76,7 +80,7 @@ name = "Response carries patientRef from Task.for.reference"
 url = "http://127.0.0.1:13180/service-requests?type=Task&owner=kioma-pathology"
 [test.expect]
 status = 200
-body_contains = "patientRef"
+body_matches = '"patientRef":"urn:uuid:58f9c0bf-df10-5b0e-c6b7-76d55e77f6a5"'
 
 [[test]]
 name = "Response carries orderId from Task.groupIdentifier.value"
@@ -84,7 +88,7 @@ name = "Response carries orderId from Task.groupIdentifier.value"
 url = "http://127.0.0.1:13180/service-requests?type=Task&owner=kioma-pathology"
 [test.expect]
 status = 200
-body_contains = "orderId"
+body_matches = '"orderId":"PGN-123456"'
 
 [[test]]
 name = "Response carries requesterRef from Task.requester.reference"
@@ -92,7 +96,7 @@ name = "Response carries requesterRef from Task.requester.reference"
 url = "http://127.0.0.1:13180/service-requests?type=Task&owner=kioma-pathology"
 [test.expect]
 status = 200
-body_contains = "requesterRef"
+body_matches = '"requesterRef":"urn:uuid:68aa1d0c-e021-6c1f-d7c8-87e66f88a7b6"'
 
 [hooks]
 setup = "hooks/setup.sh"

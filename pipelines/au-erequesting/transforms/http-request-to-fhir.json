@@ -1,8 +1,9 @@
 [
   {
-    "comment": "Extract owner and type from query params",
+    "comment": "Extract owner and type from query params. Harmony calls this spec with {\"data\": <request body>, \"context\": {...}}. data is passed through unchanged so Harmony forwards the original (empty) GET body; without it the output's context would become the request body.",
     "operation": "shift",
     "spec": {
+      "data": "data",
       "context": {
         "request_details": {
           "query_params": {
@@ -28,6 +29,7 @@
     "comment": "Output uri to target_details - query_params cleared automatically when uri contains ?",
     "operation": "shift",
     "spec": {
+      "data": "data",
       "uri": "context.target_details.uri"
     }
   }

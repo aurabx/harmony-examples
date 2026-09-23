@@ -50,17 +50,24 @@ else
 fi
 
 # ------------------------------------------------------------------------
-# fhir-server.py served the forwarded FHIR query.
-# The service prints "Received GET <path> query" for every non-health GET.
+# fhir-server.py received the FHIR query that http-request-to-fhir.json
+# built, with no body. The service prints
+# "Received GET <path?query> query with <n> body bytes" for every
+# non-health GET. /Task?owner=kioma-pathology only exists after the
+# transform: the client asked for /service-requests?type=Task&owner=...
+# A non-zero body size means the spec leaked its output into the GET body.
 # ------------------------------------------------------------------------
-echo "Test 2: fhir-server.py logged the forwarded FHIR query"
+echo "Test 2: fhir-server.py received the transformed FHIR query with no body"
 FHIR_LOG="$TMP_DIR/fhir-server.log"
+EXPECTED_QUERY="Received GET /Task?owner=kioma-pathology query with 0 body bytes"
 if [ ! -s "$FHIR_LOG" ]; then
     report_fail "fhir-server.py log is missing or empty: $FHIR_LOG"
 elif ! grep -q "Received GET" "$FHIR_LOG"; then
     report_fail "fhir-server.py never logged a forwarded query (see $FHIR_LOG)"
+elif grep "Received GET" "$FHIR_LOG" | grep -v -q -F "$EXPECTED_QUERY"; then
+    report_fail "fhir-server.py logged a GET other than '${EXPECTED_QUERY}' (see $FHIR_LOG)"
 else
-    pass "fhir-server.py received the forwarded FHIR query"
+    pass "fhir-server.py received only '${EXPECTED_QUERY}'"
 fi
 
 exit "$FAILED"
