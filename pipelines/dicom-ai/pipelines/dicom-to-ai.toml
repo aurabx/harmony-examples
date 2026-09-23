@@ -50,4 +50,7 @@ service = "http"
 target_ref = "ai_service"
 [backends.ai_cloud_api.options]
 method = "POST"
+# Path on the AI service that accepts analysis requests. The DIMSE request
+# URI is not an HTTP path, so the backend sends to this prefix alone.
+path_prefix = "/v1/analyze"
 headers = { "Content-Type" = "application/json" }

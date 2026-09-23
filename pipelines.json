@@ -907,7 +907,8 @@
     "directory": "dicom-ai",
     "file": "dicom-ai/pipelines/dicom-to-ai.toml",
     "type": "pipeline",
-    "featured": true
+    "featured": true,
+    "port_block": { "start": 13500, "end": 13599 }
   },
   "fhir-to-legacy": {
     "name": "FHIR to Legacy HTTP",

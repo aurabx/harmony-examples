@@ -1,0 +1,28 @@
+title = "DICOM to AI Gateway"
+
+# The ai_service target in config.toml points at htest's embedded webhook mock
+# on 13510. The mock stands in for the cloud AI API and records every JSON
+# body POSTed to it. Ports fit the pipeline's port_block (13500-13599 in
+# pipelines.json).
+#
+# The C-STORE and the assertions on the recorded body live in hooks/tests.sh.
+# A C-STORE needs storescu, and the body check needs JSON parsing.
+[[service]]
+name = "ai-service"
+mock = "webhook"
+mock_port = 13510
+
+[service.readiness]
+http = "http://127.0.0.1:13510/_htest/received"
+timeout_secs = 10
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+# C-ECHO via echoscu. Harmony is ready when it accepts DICOM associations.
+command = ["echoscu", "-aec", "AI_GATEWAY", "127.0.0.1", "13500"]
+timeout_secs = 30
+
+[hooks]
+tests = "hooks/tests.sh"
