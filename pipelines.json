@@ -28,7 +28,7 @@
     "file": "basic-echo/pipelines/basic-echo.toml",
     "type": "pipeline",
     "hidden": true,
-    "port_block": { "start": 8080, "end": 8099 }
+    "port_block": { "start": 13400, "end": 13499 }
   },
   "http-external": {
     "name": "External API Gateway",

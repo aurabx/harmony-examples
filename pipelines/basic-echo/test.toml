@@ -4,20 +4,20 @@ title = "Basic Echo"
 config = "config.toml"
 
 [harmony.readiness]
-http = "http://127.0.0.1:8080/echo"
+http = "http://127.0.0.1:13400/echo"
 timeout_secs = 30
 
 [[test]]
 name = "GET /echo returns 200"
 [test.request]
-url = "http://127.0.0.1:8080/echo"
+url = "http://127.0.0.1:13400/echo"
 [test.expect]
 status = 200
 
 [[test]]
 name = "POST /echo with JSON returns 200"
 [test.request]
-url = "http://127.0.0.1:8080/echo"
+url = "http://127.0.0.1:13400/echo"
 method = "POST"
 body = '{"message": "Hello, Harmony!", "test": true}'
 [test.request.headers]
@@ -28,7 +28,7 @@ status = 200
 [[test]]
 name = "GET /echo with custom headers returns 200"
 [test.request]
-url = "http://127.0.0.1:8080/echo"
+url = "http://127.0.0.1:13400/echo"
 [test.request.headers]
 "X-Custom-Header" = "test-value"
 "X-Request-ID" = "12345"

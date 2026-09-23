@@ -1,7 +1,7 @@
 {
   "basic-echo": {
     "sources": [
-      { "label": "HTTP Clients", "subLabel": "localhost:8080", "status": "active" }
+      { "label": "HTTP Clients", "subLabel": "localhost:13400", "status": "active" }
     ],
     "harmony": {
       "frontend": { "label": "HTTP Listener", "subLabel": "/echo", "status": "active" },

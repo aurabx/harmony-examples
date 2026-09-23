@@ -54,7 +54,7 @@ cd pipelines/basic-echo
 harmony-proxy --config config.toml
 
 # In another shell, exercise the endpoint
-curl http://127.0.0.1:8080/echo
+curl http://127.0.0.1:13400/echo
 ```
 
 Each pipeline under `pipelines/*` has its own `README.md` with example-specific commands and endpoints; prefer those per-pipeline docs when making changes or debugging.

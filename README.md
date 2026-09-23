@@ -181,7 +181,7 @@ cd pipelines/basic-echo
 harmony-proxy --config config.toml
 
 # Test it
-curl http://127.0.0.1:8080/echo
+curl http://127.0.0.1:13400/echo
 ```
 
 Refer to individual `README.md` files in each pipeline directory for specific instructions.
