@@ -1,0 +1,108 @@
+# ============================================================================
+# Node B Configuration - Mesh Entry Point Node
+# ============================================================================
+# This node:
+#   - Receives external HTTP requests
+#   - Forwards requests via mesh egress to Node A
+#   - Acts as the "entry point" in the mesh topology
+#
+# Paths are relative to the working directory. htest runs Harmony from the
+# pipeline directory (pipelines/data-mesh), so logs and storage land in
+# pipelines/data-mesh/tmp/node-b.
+# ============================================================================
+
+[proxy]
+id = "harmony-node-b"
+pipelines_path = "pipelines"
+
+# Disable Runbeam Cloud for local testing
+[runbeam]
+enabled = false
+
+# ============================================================================
+# Management API
+# ============================================================================
+[management]
+enabled = true
+base_path = "admin"
+network = "management"
+
+# ============================================================================
+# Networks
+# ============================================================================
+[network.default]
+enable_wireguard = false
+interface = "wg0"
+
+[network.default.http]
+bind_address = "127.0.0.1"
+bind_port = 13310
+
+[network.management]
+enable_wireguard = false
+interface = "wg0"
+
+[network.management.http]
+bind_address = "127.0.0.1"
+bind_port = 13311
+
+# ============================================================================
+# Logging
+# ============================================================================
+[logging]
+log_level = "debug"
+log_to_file = true
+log_file_path = "./tmp/node-b/harmony.log"
+
+# ============================================================================
+# Storage
+# ============================================================================
+[storage]
+backend = "filesystem"
+
+[storage.options]
+path = "./tmp/node-b"
+
+# ============================================================================
+# Service Types
+# ============================================================================
+[services.http]
+module = ""
+
+[services.echo]
+module = ""
+
+# ============================================================================
+# Middleware Types
+# ============================================================================
+[middleware_types.passthru]
+module = ""
+
+[middleware_types.mesh_auth]
+module = ""
+
+# ============================================================================
+# Mesh Configuration - EGRESS SIDE
+# ============================================================================
+# Node B defines mesh authentication for outgoing requests
+# Remote ingress defines the URLs of mesh members we can route to
+# ============================================================================
+
+[mesh.test_mesh]
+type = "http"
+provider = "local"
+auth_type = "jwt"
+# Shared secret for mesh JWT authentication (same on both nodes)
+jwt_secret = "mesh-test-secret-key-change-in-production"
+# Reference both remote ingress (for egress URL matching) and local egress
+ingress = ["node_a_api"]  # Remote ingress name for URL matching
+egress = ["node_a_egress"]
+description = "Two-node mesh test"
+enabled = true
+
+# ============================================================================
+# Remote Ingress - URLs of remote mesh members
+# ============================================================================
+
+[remote_ingress.node_a_api]
+urls = ["http://127.0.0.1:13300"]

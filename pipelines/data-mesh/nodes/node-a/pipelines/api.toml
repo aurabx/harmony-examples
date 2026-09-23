@@ -1,0 +1,52 @@
+# ============================================================================
+# Node A Pipeline - API Handler
+# ============================================================================
+# Receives mesh traffic and forwards to Python backend server
+# ============================================================================
+
+[pipelines.api_pipeline]
+description = "Handle incoming mesh requests and forward to Python backend"
+networks = ["default"]
+endpoints = ["api_endpoint"]
+middleware = ["mesh_auth", "passthru"]
+backends = ["python_backend"]
+
+# ============================================================================
+# Middleware
+# ============================================================================
+
+[middleware.passthru]
+type = "passthru"
+
+# ============================================================================
+# Endpoints
+# ============================================================================
+
+[endpoints.api_endpoint]
+service = "http"
+[endpoints.api_endpoint.options]
+path_prefix = "/"
+
+# ============================================================================
+# Backends
+# ============================================================================
+
+[backends.python_backend]
+service = "http"
+[backends.python_backend.options]
+# Python server started by htest (nodes/backend/server.py)
+base_url = "http://127.0.0.1:13320"
+
+# ============================================================================
+# Mesh Ingress
+# ============================================================================
+
+[pipelines.api_pipeline.mesh.ingress.api_ingress]
+type = "http"
+endpoint = "api_endpoint"
+# URLs that identify requests destined for this ingress point. Matching uses
+# the request's Host header (host and port) and a path prefix.
+urls = ["http://127.0.0.1:13300/api"]
+description = "API ingress for mesh traffic"
+mode = "default"
+enabled = true
