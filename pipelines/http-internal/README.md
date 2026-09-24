@@ -54,7 +54,7 @@ connection.protocol = "http"
 
 ### Network
 - **Bind Address**: 127.0.0.1 (localhost only)
-- **Port**: 8080
+- **Port**: 13700
 - **Endpoint**: `/` (all paths)
 
 ### Middleware Chain
@@ -69,13 +69,16 @@ connection.protocol = "http"
 
 ### Backend
 
-The pipeline proxies to an internal HTTP service at `127.0.0.1:8888`. Update the `[targets.local_server]` section to point to your actual internal backend.
+The pipeline proxies to an internal HTTP service at `127.0.0.1:13788`. `backend.py` is a local echo backend on that port. Update the `[targets.local_server]` section to point to your actual internal backend.
 
 ## Example Request
 
 ```bash
-# Make a test request (from internal network)
-curl http://127.0.0.1:8080/api/data
+# Start the local echo backend
+python3 backend.py 13788 tmp/backend-requests.log
+
+# In another shell, make a test request (from internal network)
+curl http://127.0.0.1:13700/api/data
 ```
 
 ## Security Features
@@ -87,8 +90,10 @@ Restricts access to internal network ranges:
 - `192.168.0.0/16` - Private network (Class C)
 - `127.0.0.1/32` - Localhost
 
+The allowlist does not block other addresses in this configuration. The policy admits a request when any rule allows it and no rule denies it. The method filter is in allow mode, so it allows GET, POST, PUT and DELETE from any address.
+
 ### Path Filtering
-Blocks requests to sensitive paths:
+Blocks requests to sensitive paths with `403 Forbidden`:
 - `/admin/*` - Administrative endpoints
 - `/internal/*` - Internal service endpoints
 
@@ -98,14 +103,27 @@ Blocks requests to sensitive paths:
 
 ### HTTP Method Filtering
 - **Allowed Methods**: GET, POST, PUT, DELETE
-- **Denied Methods**: PATCH, OPTIONS, HEAD, etc.
+- **Denied Methods**: PATCH, OPTIONS, HEAD, etc. The `http` service routes only the four allowed methods, so the HTTP router answers any other method with `405 Method Not Allowed` before the policy runs.
+
+### Rate limit response
+The first request over the limit gets `429 Too Many Requests` and is not forwarded.
+
+## Testing
+
+`htest run http-internal` starts `backend.py` and Harmony, then runs the cases in `test.toml`. `hooks/tests.sh` reads the backend's request log. It checks that only the allowed requests were forwarded. It then sends requests until the rate limit is used up and checks that the next one gets 429 and never reaches the backend.
+
+The test has no case for a client outside the allowlist. Harmony takes the client IP from the TCP peer address, and every local test connection comes from `127.0.0.1`. `test.toml` explains this in full.
 
 ## Files Structure
 
 ```
 http-internal/
 ├── config.toml                    # Main proxy configuration
+├── backend.py                     # Local echo backend used by the test
 ├── pipelines/
 │   └── http-internal.toml         # Pipeline definition with policies
+├── hooks/
+│   └── tests.sh                   # Backend log and rate-limit checks
+├── test.toml                      # htest cases
 └── README.md                      # This file
 ```

@@ -89,7 +89,8 @@
     "directory": "http-internal",
     "file": "http-internal/pipelines/http-internal.toml",
     "type": "pipeline",
-    "featured": true
+    "featured": true,
+    "port_block": { "start": 13700, "end": 13799 }
   },
   "http-http": {
     "name": "HTTP to HTTP",

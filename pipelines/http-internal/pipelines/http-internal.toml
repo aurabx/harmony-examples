@@ -51,6 +51,31 @@ ip_addresses = [
     "127.0.0.1/32"      # Localhost
 ]
 
+[rules.deny_admin_paths]
+id = "deny_admin_paths"
+name = "Block Admin Paths"
+type = "path"
+weight = 95
+enabled = true
+
+[rules.deny_admin_paths.options]
+paths = [
+    "/admin/{*path}",
+    "/internal/{*path}",
+]
+mode = "deny"
+
+[rules.rate_limit]
+id = "rate_limit"
+name = "Rate Limit 100/minute"
+type = "rate_limit"
+weight = 50
+enabled = true
+
+[rules.rate_limit.options]
+max_requests = 100
+window_seconds = 60
+
 [rules.method_filter]
 id = "method_filter"
 name = "Allow Standard HTTP Methods"
