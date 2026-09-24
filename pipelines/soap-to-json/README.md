@@ -36,7 +36,7 @@ This example demonstrates a complete HTTP-to-HTTP pipeline that:
 2. **Automatically converts XML to JSON** based on Content-Type header detection
 3. **Authenticates requests** using JWT Bearer token authentication  
 4. **Transforms data structure** using JOLT for field reorganization
-5. **Forwards to HTTP backend** at `http://127.0.0.1:9000`
+5. **Forwards to HTTP backend** at `http://127.0.0.1:13888` (`backend.py`, a local stand-in)
 
 ## Use Case
 
@@ -61,7 +61,7 @@ Client (SOAP/XML)
 
 ### Network
 - **Bind Address**: 127.0.0.1
-- **Port**: 8086
+- **Port**: 13800
 - **Endpoint**: `/soap`
 - **Methods**: POST
 
@@ -76,12 +76,14 @@ Client (SOAP/XML)
    - Validates signature, expiration, issuer, and audience claims
 
 2. **jolt_transform**: Reorganizes JSON structure
-   - Flattens nested SOAP structures
+   - Reads the order from `data.soap:Envelope.soap:Body`. Harmony passes the spec `{"data": <converted body>, "context": {...}}` and forwards the output's `data` field.
    - Renames fields to RESTful conventions
+   - Turns one `<item>` or several `<item>` elements into an `items` array
    - Adds default values
 
 ### Backend
-- **URL**: http://127.0.0.1:9000
+- **URL**: http://127.0.0.1:13888
+- `backend.py` stands in for the REST service. It answers every request with a JSON echo of what it received and logs each request to `tmp/backend-requests.log`. Harmony does not forward the client's `Authorization` header.
 
 ## Example Request
 
@@ -117,6 +119,9 @@ Client (SOAP/XML)
 ```
 
 ### Output (JSON to Backend)
+
+The XML to JSON conversion keeps element text as strings, so `quantity`, `price` and `total_amount` stay strings. harmony-jolt 0.7.0 has no number conversion function.
+
 ```json
 {
   "customer": {
@@ -131,11 +136,11 @@ Client (SOAP/XML)
       {
         "product_id": "PROD-001",
         "product_name": "Widget",
-        "quantity": 5,
-        "price": 29.99
+        "quantity": "5",
+        "price": "29.99"
       }
     ],
-    "total_amount": 149.95,
+    "total_amount": "149.95",
     "status": "pending",
     "currency": "USD"
   },
@@ -152,18 +157,35 @@ Client (SOAP/XML)
 
 ## Testing
 
+### With htest
+
 ```bash
-# Start the pipeline
+htest run soap-to-json
+```
+
+`hooks/setup.sh` generates a fresh RSA key pair in `tmp/` before Harmony starts. htest then starts `backend.py` and Harmony. The `test.toml` cases check that requests without a usable bearer token get 401. `hooks/tests.sh` mints RS256 tokens with the run's key and checks that:
+
+- a valid token gets 200 and the backend's JSON reply, for one item and for two items
+- a token with a bad signature, an expired `exp`, the wrong audience, the wrong issuer, or the HS256 algorithm gets 401
+- the backend received exactly the two converted orders, as JSON, without the `Authorization` header
+
+### By hand
+
+The pipeline needs an RSA public key at `./tmp/jwt_public.pem` and a token signed with the matching private key. The token must carry `iss = "https://auth.example.com/"` and `aud = "soap-api"`.
+
+```bash
+# Start the backend and the pipeline
+python3 backend.py 13888 tmp/backend-requests.log &
 harmony-proxy --config config.toml
 
 # Send a test request with SOAP/XML
-curl -X POST http://127.0.0.1:8086/soap \
+curl -X POST http://127.0.0.1:13800/soap \
   -H "Authorization: Bearer your-token-here" \
   -H "Content-Type: application/xml" \
   -d @test-request.xml
 
 # Or with SOAP-specific Content-Type
-curl -X POST http://127.0.0.1:8086/soap \
+curl -X POST http://127.0.0.1:13800/soap \
   -H "Authorization: Bearer your-token-here" \
   -H "Content-Type: application/soap+xml" \
   -d @test-request.xml
@@ -180,7 +202,7 @@ Edit `transforms/soap-to-json-transform.json` to change field mappings:
 - Chain multiple operations for complex transformations
 
 ### Change Authentication
-Modify `[middleware.jwt_auth]` section (options are on the middleware itself, not in a sub-table):
+Modify the `[middleware.jwt_auth.options]` section. jwt_auth reads its settings from the `options` sub-table and ignores keys placed directly under `[middleware.jwt_auth]`:
 - **For Production**: Use RS256 with `public_key_path` pointing to your RSA public key (PEM format)
 - **For Development**: Use HS256 with `use_hs256 = true` and `hs256_secret`
 - Configure `issuer` and `audience` to match your auth provider
@@ -196,6 +218,11 @@ Update `[backends.http_backend.options]` section:
 - `config.toml` - Main proxy configuration
 - `pipelines/soap-to-json.toml` - Pipeline definition and middleware chain
 - `transforms/soap-to-json-transform.json` - JOLT transformation specification
+- `backend.py` - Local JSON backend used by the test
+- `test-request.xml`, `test-request-two-items.xml` - SOAP orders used by the test
+- `test.toml` - htest cases
+- `hooks/setup.sh` - Generates the RSA key pairs for the JWT tests
+- `hooks/tests.sh` - Signed-token cases and backend log checks
 
 ## Production Notes
 

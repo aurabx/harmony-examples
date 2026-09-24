@@ -485,7 +485,8 @@
     ],
     "directory": "soap-to-json",
     "file": "soap-to-json/pipelines/soap-to-json.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 13800, "end": 13899 }
   },
   "transform": {
     "name": "Data Transformation",

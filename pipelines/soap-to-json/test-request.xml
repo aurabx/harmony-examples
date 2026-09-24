@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body>
+    <customerId>CUST-12345</customerId>
+    <customerName>John Doe</customerName>
+    <orderDetails>
+      <orderId>ORD-98765</orderId>
+      <orderDate>2025-11-18</orderDate>
+      <items>
+        <item>
+          <productId>PROD-001</productId>
+          <productName>Widget</productName>
+          <quantity>5</quantity>
+          <price>29.99</price>
+        </item>
+      </items>
+      <totalAmount>149.95</totalAmount>
+    </orderDetails>
+    <shippingAddress>
+      <street>123 Main St</street>
+      <city>Springfield</city>
+      <state>IL</state>
+      <zipCode>62701</zipCode>
+      <country>USA</country>
+    </shippingAddress>
+  </soap:Body>
+</soap:Envelope>
