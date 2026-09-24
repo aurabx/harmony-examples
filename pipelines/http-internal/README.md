@@ -90,7 +90,7 @@ Restricts access to internal network ranges:
 - `192.168.0.0/16` - Private network (Class C)
 - `127.0.0.1/32` - Localhost
 
-The allowlist does not block other addresses in this configuration. The policy admits a request when any rule allows it and no rule denies it. The method filter is in allow mode, so it allows GET, POST, PUT and DELETE from any address.
+The allowlist is a required gate. A client whose address is outside these ranges gets `403 Forbidden`, whatever the other rules allow. A client inside the ranges must still pass the path, method and rate-limit rules.
 
 ### Path Filtering
 Blocks requests to sensitive paths with `403 Forbidden`:

@@ -6,16 +6,15 @@ title = "Internal API Gateway"
 # so the test runs the committed config. hooks/tests.sh reads that log to
 # prove which requests Harmony forwarded, then exercises the rate limit.
 #
-# No case covers a client outside the ip_allow list, for two reasons:
-#   1. Harmony takes the client IP only from the TCP peer address. It does
-#      not read X-Forwarded-For. Every connection htest can make to the
-#      127.0.0.1 listener arrives from 127.0.0.1, which the list allows.
-#      Another source address needs a loopback alias (root on macOS) or a
-#      host network interface, and private LAN ranges are allowed anyway.
-#   2. Even from an unlisted IP the request would be admitted. The policy
-#      accepts a request when any rule allows it and none denies it. The
-#      method_filter rule is in allow mode, so it allows GET, POST, PUT and
-#      DELETE from any address. ip_allow restricts nothing in this config.
+# No case covers a client outside the ip_allow list. Harmony takes the
+# client IP only from the TCP peer address. It does not read
+# X-Forwarded-For. Every connection htest can make to the 127.0.0.1
+# listener arrives from 127.0.0.1, which the list allows. Another source
+# address needs a loopback alias (root on macOS) or a host network
+# interface, and private LAN ranges are allowed anyway. harmony-proxy's
+# own tests cover the deny path (AURA-2438): an ip_allow list is a
+# required gate, so a client outside it gets 403 whatever other rules
+# allow.
 [[service]]
 name = "backend"
 # -u keeps stdout unbuffered so the service log is complete on failure.
