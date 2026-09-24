@@ -58,7 +58,8 @@
     "directory": "http-external",
     "file": "http-external/pipelines/http-external.toml",
     "type": "pipeline",
-    "featured": true
+    "featured": true,
+    "port_block": { "start": 13600, "end": 13699 }
   },
   "http-internal": {
     "name": "Internal API Gateway",
