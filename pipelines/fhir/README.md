@@ -2,7 +2,7 @@
 
 ## What is this pipeline?
 
-This example demonstrates a FHIR endpoint that proxies to a real FHIR server with basic authentication and JSON extraction middleware. It shows how to secure endpoints and proxy FHIR resources through Harmony. This example is ideal for:
+This example demonstrates a FHIR endpoint that proxies to a FHIR server with basic authentication and security policies. It shows how to secure endpoints and proxy FHIR resources through Harmony. This example is ideal for:
 
 - Proxying FHIR servers with authentication
 - Adding security layers to FHIR endpoints
@@ -33,41 +33,51 @@ To use this pipeline in your Harmony deployment, follow the [Adding Pipelines gu
 ## What This Example Demonstrates
 
 - FHIR endpoint configuration
-- Basic authentication middleware
-- JSON extraction middleware
-- Proxying to external FHIR servers (Firely test server)
-- Real FHIR-compliant responses (Patient, Observation, etc.)
+- Basic authentication middleware for clients calling Harmony
+- Healthcare security policies (IP allow list, FHIR resource paths, rate limit, methods)
+- Bearer token authentication from Harmony to the FHIR server, set on the target
+- Proxying FHIR reads, searches and creates, including FHIR error responses
 
 ## Prerequisites
 
-None - this example uses the public Firely FHIR test server (https://server.fire.ly) as the backend, so no local FHIR server setup is required.
+- Python 3 for the local FHIR stand-in (`fhir-server.py`, standard library only)
+
+No network access is needed. The default backend is a local FHIR R4 stand-in. You can point the example at the public Firely test server instead (see [Using the public Firely server](#using-the-public-firely-server)).
 
 ## Configuration
 
 - **Proxy ID**: `harmony-fhir`
 - **HTTP Listener**: `127.0.0.1:12500`
 - **Endpoint Path**: `/fhir`
-- **Backend**: `https://server.fire.ly` (Firely public test server)
-- **Authentication**: Basic auth (username: `test_user`, password: `test_password`)
+- **Backend**: `http://127.0.0.1:12588/r4` (local stand-in, target `fhir_server`)
+- **Client authentication**: Basic auth (username: `test_user`, password: `test_password`)
+- **Backend authentication**: Bearer token `abc123` (defined in `[authentications.fhir_bearer]`, referenced by the bare key `authentication = "fhir_bearer"`)
 - **Log File**: `./tmp/harmony_fhir.log`
 - **Storage**: `./tmp`
 
+Harmony does not forward the client's Basic credential to the FHIR server. The server only sees the target's Bearer token.
+
 ## How to Run
 
-1. From the project root, run:
+1. Start the FHIR stand-in from this directory:
    ```bash
-   cargo run -- --config examples/fhir/config.toml
+   python3 fhir-server.py 12588
+   ```
+   It serves FHIR R4 under `/r4`. It starts with one Patient, `seed-patient`, and prints each request it receives.
+
+2. In another shell, start Harmony from this directory:
+   ```bash
+   harmony-proxy --config config.toml
    ```
 
-2. The service will start and bind to `127.0.0.1:12500`
+3. Harmony binds to `127.0.0.1:12500`.
 
 ## Testing
 
-### Search for Patients (with authentication)
+### Search for Patients
 
 ```bash
-# Search for patients (returns first 10 results)
-curl http://127.0.0.1:12500/fhir/Patient?_count=10 \
+curl http://127.0.0.1:12500/fhir/Patient \
   -u test_user:test_password \
   -H "Accept: application/fhir+json"
 ```
@@ -75,53 +85,67 @@ curl http://127.0.0.1:12500/fhir/Patient?_count=10 \
 ### Read a Specific Patient
 
 ```bash
-# Get a specific patient by ID
-curl -v http://127.0.0.1:12500/fhir/Patient/98eed96b-a738-49d4-b8b6-f5b9008a45ec \
+curl http://127.0.0.1:12500/fhir/Patient/seed-patient \
   -u test_user:test_password \
   -H "Accept: application/fhir+json"
 ```
 
-### List Recent Patients
+### Create a Patient
 
 ```bash
-# Get the first 5 patients
-curl -v http://127.0.0.1:12500/fhir/Patient?_count=5 \
+curl -X POST http://127.0.0.1:12500/fhir/Patient \
   -u test_user:test_password \
-  -H "Accept: application/fhir+json"
+  -H "Content-Type: application/fhir+json" \
+  -d '{"resourceType":"Patient","name":[{"family":"Smith","given":["John"]}]}'
 ```
+
+The stand-in returns `201 Created` with a server-assigned `id` (`standin-1`, `standin-2`, ...) and `meta.versionId`.
 
 ### Without Authentication (will fail)
 
 ```bash
-# This should return 401 Unauthorized
+# Returns 401 Unauthorized; the request never reaches the FHIR server
 curl -v http://127.0.0.1:12500/fhir/Patient \
   -H "Accept: application/fhir+json"
 ```
 
+### Automated tests
+
+`htest run fhir` starts the stand-in and Harmony, then runs the cases in `test.toml`. `hooks/tests.sh` reads the stand-in's request log. It checks that only authenticated requests were forwarded, that each carried exactly one `Authorization: Bearer abc123` header, and that the create body arrived unchanged.
+
 ## Expected Behavior
 
-- Requests with valid credentials are proxied to the Firely FHIR test server
-- Responses are valid FHIR Bundle resources (for searches) or individual resources (for reads)
-- JSON data is extracted and normalized by the middleware
-- Requests without credentials are rejected with 401 Unauthorized
-- All responses conform to FHIR R4 specification
+- Requests with valid credentials are proxied to the FHIR server with the target's Bearer token
+- Searches return a FHIR `Bundle` of type `searchset`; reads return the resource
+- An unknown resource returns the server's `404` `OperationOutcome`
+- A create returns `201` with the server-assigned `id` and `meta`
+- Requests without valid credentials are rejected with `401 Unauthorized`
 
 ## Files
 
-- `config.toml` - Main configuration file with authentication setup
-- `pipelines/fhir.toml` - Pipeline definition with middleware chain
+- `config.toml` - Main configuration: listener, target and backend authentication
+- `pipelines/fhir.toml` - Pipeline definition with middleware chain and policies
+- `fhir-server.py` - Local FHIR R4 stand-in used as the default backend
+- `test.toml`, `hooks/tests.sh` - htest cases and request-log checks
 - `tmp/` - Created at runtime for logs and temporary storage
 
-## Backend Server
+## Using the public Firely server
 
-This example uses the public Firely FHIR test server:
-- **URL**: https://server.fire.ly
-- **Version**: FHIR R4
-- **Resources**: Patient, Observation, Practitioner, and more
-- **Public Access**: No registration required
+To proxy to the public Firely FHIR R4 test server, change the target in `config.toml`:
+
+```toml
+[targets.fhir_server]
+connection.host = "server.fire.ly"
+connection.protocol = "https"
+connection.base_path = "/r4"
+authentication = "fhir_bearer"
+timeout_secs = 60
+```
+
+Remove the `connection.port` line. You do not need to start `fhir-server.py`. The Firely server is public and needs no registration. Its data changes over time, so `seed-patient` will not exist there. The htest suite always uses the local stand-in.
 
 ## Next Steps
 
-- Explore `examples/fhir_dicom/` for FHIR to DICOM translation
-- See `examples/transform/` for data transformation examples
+- Explore `pipelines/fhir_dicom/` for FHIR to DICOM translation
+- See `pipelines/transform/` for data transformation examples
 - Try different FHIR resource types: `/fhir/Observation`, `/fhir/Practitioner`, etc.

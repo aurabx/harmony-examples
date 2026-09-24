@@ -45,7 +45,7 @@ path_prefix = "/fhir"
 #-------------------------
 [backends.fhir_backend]
 service = "fhir"
-target_ref = "fire_ly_fhir"  # Uses target definition from config.toml
+target_ref = "fhir_server"  # Uses target definition from config.toml
 
 # Top-level policies
 [policies.fhir_security]
