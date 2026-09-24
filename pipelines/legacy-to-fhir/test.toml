@@ -1,26 +1,104 @@
 title = "Legacy to FHIR"
 
+# fhir-server.py is a local FHIR R4 stand-in. It serves /baseR4 on 12988
+# (inside this example's 12900-12999 port_block) and logs every FHIR
+# request it receives as a REQUEST line in tmp/fhir-server.log.
+# config.toml targets it directly, so the test runs the committed config.
+# It assigns sequential ids (standin-1, standin-2, ...) to created
+# Patients, so the ids below follow the order of the POST cases.
+[[service]]
+name = "fhir-server"
+# -u keeps stdout unbuffered so the log is complete when the hook reads it.
+command = ["python3", "-u", "fhir-server.py", "12988", "/baseR4"]
+
+[service.readiness]
+http = "http://127.0.0.1:12988/health"
+timeout_secs = 15
+
 [harmony]
 config = "config.toml"
 
 [harmony.readiness]
+# The GET probe is refused with 405 by the POST-only policy. Any response
+# means Harmony is listening; the probe never reaches the stand-in.
 http = "http://127.0.0.1:12900/api/patients"
 timeout_secs = 30
 
-[[test]]
-name = "GET /api/patients returns 200"
-[test.request]
-url = "http://127.0.0.1:12900/api/patients"
-[test.expect]
-status = 200
+# ------------------------------------------------------------------------
+# The client sends legacy JSON and must get legacy JSON back. Every body
+# below is produced by fhir-response-to-legacy.json from the stand-in's
+# FHIR response: patient_id is the id the stand-in assigned, and no FHIR
+# key (resourceType, identifier, meta) reaches the client. With
+# fail_on_error = false a broken spec would leak the raw FHIR body, which
+# body_not_contains '"resourceType"' catches. hooks/tests.sh checks the
+# exact FHIR Patient the stand-in received for each case.
+# ------------------------------------------------------------------------
 
 [[test]]
-name = "POST /api/patients creates patient and returns 200 or 201"
+name = "Full legacy patient is created and answered in legacy format"
 [test.request]
 url = "http://127.0.0.1:12900/api/patients"
 method = "POST"
-body = '{"patientId": "P001", "firstName": "Jane", "lastName": "Doe", "dob": "1990-01-15"}'
+body = '{"patient_id":"12345","first_name":"John","middle_name":"William","last_name":"Smith","dob":"1990-01-15","gender":"M","mrn":"MRN-001234","ssn":"123-45-6789","phone":"+1-555-123-4567","email":"john.smith@email.com","address_line1":"123 Main Street","address_line2":"Apt 4B","city":"Boston","state":"MA","zip":"02101","country":"USA"}'
 [test.request.headers]
 "Content-Type" = "application/json"
 [test.expect]
-status = [200, 201]
+status = 201
+body_contains = '"patient_id":"standin-1"'
+body_matches = '"identifiers":\["MRN-001234","123-45-6789"\]'
+json_pointer = "/last_modified"
+body_not_contains = '"resourceType"'
+
+[[test]]
+name = "Patient without gender or identifiers is created without transform errors"
+[test.request]
+url = "http://127.0.0.1:12900/api/patients"
+method = "POST"
+body = '{"patient_id":"P-MIN","first_name":"Jane","last_name":"Doe"}'
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+status = 201
+body_contains = '"patient_id":"standin-2"'
+body_matches = '"success":true'
+json_pointer = "/api_version"
+body_not_contains = '"identifiers"'
+
+[[test]]
+name = "Alias field sex with lower-case f maps to gender female"
+[test.request]
+url = "http://127.0.0.1:12900/api/patients"
+method = "POST"
+body = '{"patient_id":"P-FEMALE","first_name":"Ann","last_name":"Lee","sex":"f","mrn":"MRN-9","email":"ann@example.org"}'
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+status = 201
+body_contains = '"patient_id":"standin-3"'
+body_matches = '"identifiers":\["MRN-9"\]'
+body_not_contains = '"resourceType"'
+
+[[test]]
+name = "Unmapped gender is passed through and the FHIR error comes back as legacy errors"
+[test.request]
+url = "http://127.0.0.1:12900/api/patients"
+method = "POST"
+body = '{"patient_id":"P-OTHER","last_name":"Roe","gender":"X"}'
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+status = 400
+body_contains = '"success":false'
+body_matches = '"code":"code-invalid"'
+json_pointer = "/errors/0/message"
+body_not_contains = '"resourceType"'
+
+[[test]]
+name = "GET is refused before it reaches the FHIR server"
+[test.request]
+url = "http://127.0.0.1:12900/api/patients"
+[test.expect]
+status = 405
+
+[hooks]
+tests = "hooks/tests.sh"
