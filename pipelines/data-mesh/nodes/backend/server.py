@@ -6,7 +6,9 @@ Returns JSON responses with request details for verification.
 Usage: server.py PORT REQUEST_LOG
 
 PORT         TCP port to listen on (127.0.0.1 only).
-REQUEST_LOG  File that receives one "METHOD PATH" line per request. It is
+REQUEST_LOG  File that receives one "METHOD PATH authorization_headers=N"
+             line per request, where N counts the Authorization headers
+             the backend received. It is
              truncated at startup so each run starts from an empty log. The
              htest hook reads it to prove which requests reached the backend.
 """
@@ -31,7 +33,8 @@ class MeshTestHandler(http.server.BaseHTTPRequestHandler):
         """Append one line per request so tests can see what reached the backend."""
         with self.request_log_lock:
             with open(self.request_log_path, "a", encoding="utf-8") as log:
-                log.write(f"{self.command} {self.path}\n")
+                auth_count = len(self.headers.get_all("Authorization") or [])
+                log.write(f"{self.command} {self.path} authorization_headers={auth_count}\n")
 
     def _send_json_response(self, status: int, data: dict):
         """Send a JSON response."""

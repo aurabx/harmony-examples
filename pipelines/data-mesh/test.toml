@@ -6,8 +6,10 @@ title = "Data Mesh (two-node JWT mesh)"
 #
 # Node B signs each forwarded request with an HS256 mesh JWT. Node A matches
 # the request to its mesh ingress (http://127.0.0.1:13300/api) and validates
-# the JWT before calling the backend. The backend echoes the request it
-# received and appends "METHOD PATH" to tmp/backend-requests.log.
+# the JWT before calling the backend. The mesh JWT is Harmony-to-Harmony
+# authentication: node A strips it and the backend receives no
+# Authorization header. The backend echoes the request it received and
+# appends "METHOD PATH authorization_headers=N" to tmp/backend-requests.log.
 #
 # Node A is the main Harmony process. Node B is a second Harmony process
 # started via the harmony_config service kind. Host-side ports fit the
@@ -44,17 +46,18 @@ timeout_secs = 60
 # ------------------------------------------------------------------------
 
 [[test]]
-name = "GET via node B reaches backend with the mesh JWT node B attached"
+name = "GET via node B reaches the backend without the mesh JWT"
 [test.request]
 url = "http://127.0.0.1:13310/api/test"
 [test.expect]
 status = 200
 body_contains = "Request successfully routed through mesh!"
-# The backend echoes the headers it received. The bearer token here was
-# added by node B's egress mesh_auth; the client sent no Authorization.
-# Harmony re-serialises the backend JSON compactly and hyper sends header
-# names in lowercase, hence "authorization":"Bearer ...".
-body_matches = '"authorization":\s*"Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"'
+# The backend echoes the headers it received. Node A only calls the
+# backend after validating node B's mesh JWT (the rejection cases below
+# prove an ingress request without a valid JWT gets 401), and then drops
+# it: the JWT authenticates node B to node A, not to the backend. The
+# only way "Bearer" could appear in the echo is a forwarded token.
+body_not_contains = "Bearer"
 
 [[test]]
 name = "POST via node B carries the JSON body to the backend"
@@ -67,6 +70,7 @@ body = '{"message":"Hello mesh!"}'
 [test.expect]
 status = 200
 body_contains = "Hello mesh!"
+body_not_contains = "Bearer"
 
 # ------------------------------------------------------------------------
 # Direct to node A's mesh ingress without a valid mesh JWT. Each must be

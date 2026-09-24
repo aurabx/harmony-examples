@@ -130,15 +130,15 @@ client --> node B (127.0.0.1:13310) --mesh egress + JWT--> node A (127.0.0.1:133
 
 - **Node B** (`nodes/node-b/`) accepts requests on `/api`. Its egress signs each forwarded request with an HS256 mesh JWT.
 - **Node A** (`nodes/node-a/`) matches requests to its mesh ingress `http://127.0.0.1:13300/api`. Its `mesh_auth` middleware validates the JWT before the backend is called.
-- **Backend** (`nodes/backend/server.py`) echoes each request as JSON. It also appends `METHOD PATH` to `tmp/backend-requests.log`.
+- **Backend** (`nodes/backend/server.py`) echoes each request as JSON. It also appends `METHOD PATH authorization_headers=N` to `tmp/backend-requests.log`.
 
 Both nodes share the mesh `test_mesh` and its `jwt_secret`. Admin APIs listen on 13301 (node A) and 13311 (node B).
 
 `test.toml` checks that:
 
-- `GET /api/test` and `POST /api/data` sent to node B reach the backend with a `Bearer` token attached by node B.
+- `GET /api/test` and `POST /api/data` sent to node B reach the backend through node A. Node B attaches the mesh JWT and node A validates it. The backend receives no `Authorization` header: the mesh JWT authenticates node B to node A and Harmony does not forward it upstream.
 - Requests sent straight to node A with no token, a malformed token, or a token signed with the wrong secret get `401`.
-- `hooks/tests.sh` confirms the backend saw only the two mesh requests. None of the rejected requests reached it.
+- `hooks/tests.sh` confirms the backend saw only the two mesh requests, each with zero `Authorization` headers. None of the rejected requests reached it.
 
 Run it from the harmony-examples root:
 
