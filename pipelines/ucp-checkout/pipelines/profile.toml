@@ -1,28 +1,73 @@
 # ==============================================================================
 # UCP Profile Discovery Pipeline
 # ==============================================================================
-# Implements UCP profile endpoint for capability discovery
-# Endpoint: GET /.well-known/ucp/profile
+# GET /.well-known/ucp/profile
+#
+# Reads the merchant record from the commerce backend (GET /api/merchant)
+# and answers with the UCP business profile: the UCP services and
+# capabilities this gateway supports, and the business identity.
 # ==============================================================================
 
 [pipelines.ucp_profile]
-network = "http_net"
-path = "/.well-known/ucp/profile"
-method = "GET"
-backend_ref = "commerce_backend"
-
+description = "UCP profile discovery built from the commerce backend's merchant record"
+networks = ["http_net"]
+endpoints = ["ucp_profile_endpoint"]
 middleware = [
-    "profile_response"
+    "ucp_profile_policies",
+    "ucp_profile_request",
+    "ucp_profile_response",
 ]
+backends = ["commerce_api"]
+
+[endpoints.ucp_profile_endpoint]
+service = "http"
+[endpoints.ucp_profile_endpoint.options]
+path_prefix = "/.well-known/ucp/profile"
 
 # ==============================================================================
-# MIDDLEWARE DEFINITIONS
+# Middleware
 # ==============================================================================
 
-[middleware.profile_response]
+# The profile is read-only. Refuse every other method before it is
+# translated or forwarded.
+[middleware.ucp_profile_policies]
+type = "policies"
+[middleware.ucp_profile_policies.options]
+policies = ["ucp_profile_read_only"]
+
+# Point the request at the backend's merchant record.
+[middleware.ucp_profile_request]
 type = "transform"
+[middleware.ucp_profile_request.options]
+spec_path = "profile_request.json"
+apply = "left"
+fail_on_error = true
 
-[middleware.profile_response.options]
-spec_path = "profile_response.json"
+# Build the UCP profile from the merchant record.
+[middleware.ucp_profile_response]
+type = "transform"
+[middleware.ucp_profile_response.options]
+spec_path = "merchant_to_ucp_profile.json"
 apply = "right"
 fail_on_error = true
+
+# ==============================================================================
+# Policies
+# ==============================================================================
+
+[policies.ucp_profile_read_only]
+id = "ucp_profile_read_only"
+name = "UCP profile accepts GET only"
+enabled = true
+rules = ["ucp_profile_get_only"]
+
+[rules.ucp_profile_get_only]
+id = "ucp_profile_get_only"
+name = "Allow GET on the UCP profile"
+type = "method"
+weight = 80
+enabled = true
+
+[rules.ucp_profile_get_only.options]
+mode = "allow"
+methods = ["GET"]

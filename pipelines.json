@@ -701,19 +701,18 @@
       },
       {
         "title": "Payment Negotiation",
-        "description": "Dynamic payment handler selection with Google Pay, Shop Pay, card tokenization"
+        "description": "Map the backend's payment providers (Google Pay, Shop Pay) to UCP payment handlers"
       }
     ],
     "prerequisites": [
       "HTTP Service",
-      "Transform Middleware",
-      "JSON Extractor",
-      "AI"
+      "Transform Middleware"
     ],
     "directory": "ucp-checkout",
     "file": "ucp-checkout/pipelines/checkout-create.toml",
     "type": "pipeline",
-    "featured": true
+    "featured": true,
+    "port_block": { "start": 13900, "end": 13999 }
   },
   "jmix-backend": {
     "name": "JMIX Backend Forwarding",

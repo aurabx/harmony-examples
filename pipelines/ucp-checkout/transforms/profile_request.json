@@ -1,0 +1,17 @@
+[
+  {
+    "comment": "Harmony calls this spec with {\"data\": <body>, \"context\": {...}}. The output's data field becomes the new body. A profile request has no body, so data stays null and the backend gets an empty GET. context.target_details.uri replaces the path Harmony sends to the commerce backend.",
+    "operation": "shift",
+    "spec": {
+      "data": "data",
+      "#/api/merchant": "context.target_details.uri"
+    }
+  },
+  {
+    "comment": "Keep data present when it was absent, so the output never falls back to the whole object.",
+    "operation": "default",
+    "spec": {
+      "data": null
+    }
+  }
+]

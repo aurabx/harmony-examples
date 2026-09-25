@@ -1,37 +1,74 @@
 # ==============================================================================
 # UCP Checkout Session Create Pipeline
 # ==============================================================================
-# Implements UCP checkout session creation
-# Endpoint: POST /v1/checkout/sessions
+# POST /v1/checkout/sessions
+#
+# Translates the UCP create request into a backend cart
+# (POST /api/carts) and answers with the new UCP checkout session. The
+# session id is the cart id the backend assigns.
 # ==============================================================================
 
 [pipelines.checkout_create]
-network = "http_net"
-path = "/v1/checkout/sessions"
-method = "POST"
-backend_ref = "commerce_backend"
-
+description = "Create a UCP checkout session as a commerce backend cart"
+networks = ["http_net"]
+endpoints = ["checkout_sessions_endpoint"]
 middleware = [
-    "ucp_to_backend",
-    "backend_to_ucp"
+    "checkout_create_policies",
+    "checkout_create_request",
+    "checkout_create_response",
 ]
+backends = ["commerce_api"]
+
+# Routes /v1/checkout/sessions. The more specific endpoints in
+# checkout-session.toml and checkout-complete.toml take
+# /v1/checkout/sessions/{id} and /v1/checkout/sessions/{id}/complete.
+[endpoints.checkout_sessions_endpoint]
+service = "http"
+[endpoints.checkout_sessions_endpoint.options]
+path_prefix = "/v1/checkout/sessions"
 
 # ==============================================================================
-# MIDDLEWARE DEFINITIONS
+# Middleware
 # ==============================================================================
 
-[middleware.ucp_to_backend]
+[middleware.checkout_create_policies]
+type = "policies"
+[middleware.checkout_create_policies.options]
+policies = ["checkout_create_post_only"]
+
+# UCP line_items and buyer become backend items and customer.
+[middleware.checkout_create_request]
 type = "transform"
-
-[middleware.ucp_to_backend.options]
-spec_path = "mock_backend_cart.json"
+[middleware.checkout_create_request.options]
+spec_path = "ucp_session_create_to_cart.json"
 apply = "left"
 fail_on_error = true
 
-[middleware.backend_to_ucp]
+# The backend cart becomes a UCP checkout session.
+[middleware.checkout_create_response]
 type = "transform"
-
-[middleware.backend_to_ucp.options]
-spec_path = "cart_to_ucp.json"
+[middleware.checkout_create_response.options]
+spec_path = "cart_to_ucp_session.json"
 apply = "right"
 fail_on_error = true
+
+# ==============================================================================
+# Policies
+# ==============================================================================
+
+[policies.checkout_create_post_only]
+id = "checkout_create_post_only"
+name = "UCP session collection accepts POST only"
+enabled = true
+rules = ["checkout_create_allow_post"]
+
+[rules.checkout_create_allow_post]
+id = "checkout_create_allow_post"
+name = "Allow POST to create a checkout session"
+type = "method"
+weight = 80
+enabled = true
+
+[rules.checkout_create_allow_post.options]
+mode = "allow"
+methods = ["POST"]

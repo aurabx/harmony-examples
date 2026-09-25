@@ -1,0 +1,61 @@
+[
+  {
+    "comment": "Harmony calls this spec with {\"data\": <commerce backend merchant record>, \"context\": {...}} and returns the output's data field to the client. The UCP service and capability values contain dots, which shift literals (#value) cannot hold, so they are staged here. default turns array literals into index-keyed objects, so the capabilities array is built by the shift.",
+    "operation": "default",
+    "spec": {
+      "consts": {
+        "services": {
+          "dev.ucp.shopping": {
+            "version": "2026-01-11",
+            "spec": "https://ucp.dev/specification/overview",
+            "rest": {
+              "schema": "https://ucp.dev/services/shopping/rest.openapi.json",
+              "endpoint": "http://127.0.0.1:13900/v1"
+            }
+          }
+        },
+        "checkout_name": "dev.ucp.shopping.checkout",
+        "checkout_spec": "https://ucp.dev/specification/checkout",
+        "checkout_schema": "https://ucp.dev/schemas/shopping/checkout.json"
+      }
+    }
+  },
+  {
+    "comment": "Map the merchant record to the UCP business block and place the staged service and capability values. Backend-only keys (api_version, region) are dropped. A backend error becomes a UCP error message.",
+    "operation": "shift",
+    "spec": {
+      "data": {
+        "merchant_id": "data.business.id",
+        "display_name": "data.business.name",
+        "website": "data.business.website",
+        "error": {
+          "#error": "data.messages[0].type",
+          "code": "data.messages[0].code",
+          "message": "data.messages[0].content"
+        }
+      },
+      "consts": {
+        "services": {
+          "*": "data.ucp.services.&"
+        },
+        "checkout_name": {
+          "@": "data.ucp.capabilities[0].name",
+          "#2026-01-11": "data.ucp.capabilities[0].version"
+        },
+        "checkout_spec": "data.ucp.capabilities[0].spec",
+        "checkout_schema": "data.ucp.capabilities[0].schema"
+      }
+    }
+  },
+  {
+    "comment": "Add the UCP version.",
+    "operation": "default",
+    "spec": {
+      "data": {
+        "ucp": {
+          "version": "2026-01-11"
+        }
+      }
+    }
+  }
+]
