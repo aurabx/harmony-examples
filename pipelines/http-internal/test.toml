@@ -80,12 +80,13 @@ url = "http://127.0.0.1:13700/internal/metrics"
 status = 403
 body_not_contains = "http-internal-backend"
 
-# The HTTP router answers this 405, not the method_filter policy. The http
-# service registers only GET, POST, PUT and DELETE routes, so PATCH never
-# reaches the pipeline. method_filter allows exactly those four methods,
-# so in this example it can never deny a request that reaches it.
+# The http service routes every standard method (GET, HEAD, POST, PUT,
+# PATCH, DELETE, OPTIONS), so PATCH reaches the pipeline. The method_filter
+# policy rule allows only GET, POST, PUT and DELETE, so it denies PATCH
+# with 405. hooks/tests.sh checks the Harmony log names that rule and that
+# the backend never saw the request.
 [[test]]
-name = "PATCH is not routed by the http service and is blocked with 405"
+name = "PATCH is denied by the method policy with 405"
 [test.request]
 url = "http://127.0.0.1:13700/api/items/1"
 method = "PATCH"

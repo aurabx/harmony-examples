@@ -7,15 +7,18 @@
 #   1. Only the allowed [[test]] requests reached the backend, in order, with
 #      the expected method, path and body. The blocked path and blocked
 #      method requests never left Harmony.
-#   2. The rate limit admits exactly max_requests requests per client in the
+#   2. The PATCH request was denied by the method_filter policy rule. The
+#      http service routes PATCH, so the 405 must come from the policy and
+#      the Harmony log must name that rule.
+#   3. The rate limit admits exactly max_requests requests per client in the
 #      window and answers the next one with 429. The limiter counts every
 #      request the policy evaluates, including the denied [[test]] requests,
 #      so the remaining budget is max_requests minus the [[test]] requests
-#      that reach the policy. A method the http service does not route is
-#      answered 405 by the HTTP router before the policy runs, so it uses no
-#      budget. The Harmony readiness probe is a TCP connect, so it sends no
-#      HTTP request and uses none of the budget.
-#   3. The request answered with 429 never reached the backend.
+#      that reach the policy. The http service routes every standard method,
+#      so every [[test]] request, including the denied PATCH, reaches the
+#      policy and uses one token. The Harmony readiness probe is a TCP
+#      connect, so it sends no HTTP request and uses none of the budget.
+#   4. The request answered with 429 never reached the backend.
 #
 # max_requests and window_seconds are read from the committed pipeline file,
 # so this hook follows the example config if the limit changes.
@@ -28,10 +31,13 @@ source "$HTEST_LIB"
 require_tools python3
 
 BACKEND_LOG="$TMP_DIR/backend-requests.log"
+HARMONY_LOG="$TMP_DIR/harmony.log"
 [ -f "$BACKEND_LOG" ] || fail "backend.py request log is missing: $BACKEND_LOG"
+[ -s "$HARMONY_LOG" ] || fail "Harmony log is missing or empty: $HARMONY_LOG"
 
-python3 - "$PIPELINE_DIR" "$BACKEND_LOG" <<'PY'
+python3 - "$PIPELINE_DIR" "$BACKEND_LOG" "$HARMONY_LOG" <<'PY'
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -43,7 +49,7 @@ except ModuleNotFoundError:
     print("FAIL: python3 3.11 or newer is required (tomllib)", file=sys.stderr)
     sys.exit(1)
 
-pipeline_dir, log_path = sys.argv[1], sys.argv[2]
+pipeline_dir, log_path, harmony_log_path = sys.argv[1], sys.argv[2], sys.argv[3]
 HARMONY = "http://127.0.0.1:13700"
 BACKEND_MARKER = "http-internal-backend"
 
@@ -92,10 +98,28 @@ else:
     print(f"PASS: backend received only the {len(before)} allowed requests; "
           "blocked path and blocked method requests were not forwarded")
 
-# 2. Rate limit.
-# The http service registers routes for these methods only. The HTTP
-# router answers 405 for any other method before the policy runs.
-ROUTED_METHODS = {"GET", "POST", "PUT", "DELETE"}
+# 2. The method policy denied PATCH. The log is coloured, so strip ANSI
+# escapes before matching.
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+with open(harmony_log_path, encoding="utf-8", errors="replace") as handle:
+    harmony_log = ANSI.sub("", handle.read())
+with open(f"{pipeline_dir}/pipelines/http-internal.toml", "rb") as handle:
+    method_rule_name = tomllib.load(handle)["rules"]["method_filter"]["name"]
+evaluated = "Method rule evaluation: method=PATCH, matches=false, mode=allow"
+denied = f"Request DENIED by rule '{method_rule_name}' (type: method)"
+if evaluated not in harmony_log or denied not in harmony_log:
+    failures.append(
+        f"Harmony log {harmony_log_path} does not show the method_filter rule "
+        f"denying PATCH; expected lines containing {evaluated!r} and {denied!r}"
+    )
+else:
+    print(f"PASS: the '{method_rule_name}' policy rule denied PATCH")
+
+# 3. Rate limit.
+# The http service routes every standard method, so each of these reaches
+# the policy and uses one rate-limit token, whether it is allowed or denied.
+# TRACE and CONNECT are not routed.
+ROUTED_METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 with open(f"{pipeline_dir}/test.toml", "rb") as handle:
     test_cases = tomllib.load(handle).get("test", [])
 test_case_count = sum(
@@ -133,7 +157,7 @@ else:
         else:
             print(f"PASS: {max_requests} requests admitted in the window, request {max_requests + 1} got 429")
 
-    # 3. The 429 request never reached the backend.
+    # 4. The 429 request never reached the backend.
     after = received()
     expected = ALLOWED_TEST_REQUESTS + admitted
     if after != expected:

@@ -103,14 +103,14 @@ Blocks requests to sensitive paths with `403 Forbidden`:
 
 ### HTTP Method Filtering
 - **Allowed Methods**: GET, POST, PUT, DELETE
-- **Denied Methods**: PATCH, OPTIONS, HEAD, etc. The `http` service routes only the four allowed methods, so the HTTP router answers any other method with `405 Method Not Allowed` before the policy runs.
+- **Denied Methods**: PATCH, HEAD and OPTIONS. The `http` service routes every standard method, so these reach the pipeline. The method policy rule denies them with `405 Method Not Allowed` and they are not forwarded. Each denied request still counts against the rate limit.
 
 ### Rate limit response
 The first request over the limit gets `429 Too Many Requests` and is not forwarded.
 
 ## Testing
 
-`htest run http-internal` starts `backend.py` and Harmony, then runs the cases in `test.toml`. `hooks/tests.sh` reads the backend's request log. It checks that only the allowed requests were forwarded. It then sends requests until the rate limit is used up and checks that the next one gets 429 and never reaches the backend.
+`htest run http-internal` starts `backend.py` and Harmony, then runs the cases in `test.toml`. `hooks/tests.sh` reads the backend's request log. It checks that only the allowed requests were forwarded. It checks that the Harmony log shows the method policy rule denying PATCH. It then sends requests until the rate limit is used up and checks that the next one gets 429 and never reaches the backend.
 
 The test has no case for a client outside the allowlist. Harmony takes the client IP from the TCP peer address, and every local test connection comes from `127.0.0.1`. `test.toml` explains this in full.
 
