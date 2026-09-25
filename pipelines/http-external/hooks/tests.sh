@@ -11,9 +11,9 @@
 #      window and answers the next one with 429. The limiter counts every
 #      request the policy evaluates, including the denied [[test]] requests,
 #      so the remaining budget is max_requests minus the [[test]] requests
-#      that reach the policy. A method the http service does not route is
-#      answered 405 by the HTTP router before the policy runs, so it uses no
-#      budget. The Harmony readiness probe is a TCP connect, so it sends no
+#      that reach the policy. The http service routes every standard
+#      method, so every [[test]] request reaches the policy and uses one
+#      token. The Harmony readiness probe is a TCP connect, so it sends no
 #      HTTP request and uses none of the budget.
 #   3. The request answered with 429 never reached the backend.
 #
@@ -93,9 +93,10 @@ else:
           "blocked path and blocked method requests were not forwarded")
 
 # 2. Rate limit.
-# The http service registers routes for these methods only. The HTTP
-# router answers 405 for any other method before the policy runs.
-ROUTED_METHODS = {"GET", "POST", "PUT", "DELETE"}
+# The http service routes every standard method, so each of these reaches
+# the policy and uses one rate-limit token, whether it is allowed or denied.
+# TRACE and CONNECT are not routed.
+ROUTED_METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 with open(f"{pipeline_dir}/test.toml", "rb") as handle:
     test_cases = tomllib.load(handle).get("test", [])
 test_case_count = sum(

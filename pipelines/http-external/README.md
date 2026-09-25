@@ -93,7 +93,7 @@ Blocks requests to sensitive paths with `403 Forbidden`:
 
 ### HTTP Method Filtering
 - **Allowed Methods**: GET, POST
-- **Denied Methods**: PUT and DELETE are denied by the policy with `405 Method Not Allowed`. The `http` service does not route PATCH, HEAD or OPTIONS, so the HTTP router answers those with 405 before the policy runs.
+- **Denied Methods**: PUT, PATCH, DELETE, HEAD and OPTIONS. The `http` service routes every standard method, so these reach the pipeline. The method policy rule denies them with `405 Method Not Allowed` and they are not forwarded.
 
 ### Rate limit response
 The first request over the limit gets `429 Too Many Requests` and is not forwarded.
