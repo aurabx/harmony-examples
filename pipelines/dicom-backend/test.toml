@@ -10,6 +10,9 @@ name = "orthanc"
 docker_image = "orthancteam/orthanc:latest"
 docker_name = "harmony-dicom-backend-orthanc"
 docker_ports = ["11242:4242", "11280:8042"]
+# --add-host maps host.docker.internal to the host on Linux Docker, where
+# it is not built in (Docker Desktop already provides it).
+docker_args = ["--add-host=host.docker.internal:host-gateway"]
 
 [service.docker_env]
 ORTHANC__DICOM_AET = "ORTHANC"
