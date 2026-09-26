@@ -1,7 +1,5 @@
 /// Embedded webhook receiver mock.
 ///
-/// Replaces the inline Python heredoc webhook receiver used by `webhook/demo.sh`.
-///
 /// Accepts POST requests, parses JSON, and records the received payloads.
 /// The `/_htest/received` endpoint returns all recorded payloads for test assertions.
 use std::net::SocketAddr;

@@ -1,7 +1,5 @@
 /// Embedded MCP echo backend mock.
 ///
-/// Replaces `mock_backend.py` used by `mcp-to-http/demo.sh`.
-///
 /// Accepts POST requests and echoes the received JSON body back with metadata.
 use std::net::SocketAddr;
 use axum::{

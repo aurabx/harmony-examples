@@ -58,20 +58,18 @@ AI Agent (MCP Client)
 
 ## How to Run
 
-### Quick Demo (Recommended)
+### Quick Test (Recommended)
 
-Run the interactive demo script which starts both Harmony and a mock backend:
+Run the example with htest from the harmony-examples root:
 
 ```bash
-cd pipelines/mcp-to-http
-./demo.sh
+htest --examples-dir . run mcp-to-http
 ```
 
-The demo will:
-- Start a mock HTTP backend on port 8081
-- Start Harmony MCP bridge on port 8090
-- Run test requests showing MCP to HTTP transformation
-- Display results and logs
+htest will:
+- Start an echo mock backend on port 11481
+- Start the Harmony MCP bridge on port 11490
+- Send `tools/call` requests and check that the backend received the transformed body
 
 ### Manual Start
 
@@ -171,7 +169,7 @@ The request in [MCP Request Format](#mcp-request-format) reaches the backend as:
 - `config.toml` - Main proxy configuration
 - `pipelines/mcp-to-http.toml` - Pipeline definition
 - `transforms/mcp_to_http.json` - JOLT transform specification
-- `demo.sh` - Interactive demo script with mock backend
+- `test.toml` - htest cases with an echo mock backend
 
 
 ## Use Cases

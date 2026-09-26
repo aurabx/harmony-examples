@@ -44,17 +44,13 @@ To use this pipeline in your Harmony deployment, follow the [Adding Pipelines gu
 
 ## Quick Start
 
+Run the example with htest from the harmony-examples root:
+
 ```bash
-# Run the automated demo
-./demo.sh
+htest --examples-dir . run http-with-middleware
 ```
 
-The demo script will:
-1. Start a Python HTTP backend server
-2. Build and start Harmony with the smoketest config
-3. Run 7 test scenarios
-4. Display results
-5. Wait for you to press Enter before cleaning up
+htest starts a Python HTTP backend on port 12488 and Harmony on port 12480. It then runs the cases in `test.toml` and stops both processes.
 
 ## Manual Testing
 

@@ -50,12 +50,12 @@ write_pattern = "files/{uuid}.bin"
 
 The `write_pattern` uses `{uuid}` to automatically generate a unique filename for each upload. The storage backend also supports `{timestamp}` and metadata replacement (e.g. `{tenant}` if using JWT auth).
 
-## Running the Demo
+## Running the Test
 
-Run the automated demo script:
+Run the example with htest from the harmony-examples root:
 
 ```bash
-./examples/http-file-upload/demo.sh
+htest --examples-dir . run http-file-upload
 ```
 
 ## Manual Testing
