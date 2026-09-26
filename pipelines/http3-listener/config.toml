@@ -19,12 +19,14 @@ interface = "wg0"
 # Optional: Also enable HTTP/1.x listener on same network
 [network.http3_net.http]
 bind_address = "127.0.0.1"
-bind_port = 8080
+bind_port = 12800
 
-# HTTP/3 (QUIC) listener - receives incoming HTTP/3 connections
+# HTTP/3 (QUIC) listener - receives incoming HTTP/3 connections.
+# Binds UDP 12801 on loopback so the example runs without root and stays
+# inside its port block. Use 0.0.0.0:443 in production.
 [network.http3_net.http3]
-bind_address = "0.0.0.0"
-bind_port = 443
+bind_address = "127.0.0.1"
+bind_port = 12801
 cert_path = "./certs/server.crt"
 key_path = "./certs/server.key"
 
@@ -60,6 +62,6 @@ module = ""
 #-------------------------
 [targets.http_backend]
 connection.host = "localhost"
-connection.port = 9002
+connection.port = 12802
 connection.protocol = "http"
 timeout_secs = 60

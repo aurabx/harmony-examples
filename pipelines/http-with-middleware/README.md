@@ -44,17 +44,13 @@ To use this pipeline in your Harmony deployment, follow the [Adding Pipelines gu
 
 ## Quick Start
 
+Run the example with htest from the harmony-examples root:
+
 ```bash
-# Run the automated demo
-./demo.sh
+htest --examples-dir . run http-with-middleware
 ```
 
-The demo script will:
-1. Start a Python HTTP backend server
-2. Build and start Harmony with the smoketest config
-3. Run 7 test scenarios
-4. Display results
-5. Wait for you to press Enter before cleaning up
+htest starts a Python HTTP backend on port 12488 and Harmony on port 12480. It then runs the cases in `test.toml` and stops both processes.
 
 ## Manual Testing
 
@@ -63,7 +59,7 @@ The demo script will:
 ```bash
 mkdir -p tmp/backend
 cd tmp/backend
-python3 -m http.server 8888
+python3 -m http.server 12488
 ```
 
 ### Start Harmony
@@ -76,7 +72,7 @@ cargo run --release -- --config examples/smoketest/config.toml
 
 **Valid Request (should succeed):**
 ```bash
-curl -X POST http://localhost:8080/api/transform \
+curl -X POST http://localhost:12480/api/transform \
   -u testuser:testpass \
   -H "Content-Type: application/json" \
   -d '{"name": "John Doe", "id": "12345"}' | jq
@@ -84,17 +80,17 @@ curl -X POST http://localhost:8080/api/transform \
 
 **Invalid Path (should 404):**
 ```bash
-curl -u testuser:testpass http://localhost:8080/invalid/path
+curl -u testuser:testpass http://localhost:12480/invalid/path
 ```
 
 **Invalid Method (should 403):**
 ```bash
-curl -X DELETE -u testuser:testpass http://localhost:8080/api/transform
+curl -X DELETE -u testuser:testpass http://localhost:12480/api/transform
 ```
 
 **Invalid Content-Type (should 403):**
 ```bash
-curl -X POST http://localhost:8080/api/transform \
+curl -X POST http://localhost:12480/api/transform \
   -u testuser:testpass \
   -H "Content-Type: text/plain" \
   -d "plain text"
@@ -102,15 +98,15 @@ curl -X POST http://localhost:8080/api/transform \
 
 **No Auth (should 401):**
 ```bash
-curl -X POST http://localhost:8080/api/transform \
+curl -X POST http://localhost:12480/api/transform \
   -H "Content-Type: application/json" \
   -d '{"test": "data"}'
 ```
 
 **Management API:**
 ```bash
-curl http://localhost:9090/admin/info
-curl http://localhost:9090/admin/pipelines
+curl http://localhost:12490/admin/info
+curl http://localhost:12490/admin/pipelines
 ```
 
 ## Request/Response Flow
@@ -193,12 +189,12 @@ tail -f tmp/backend.log
 
 **Verify backend is running:**
 ```bash
-curl http://127.0.0.1:8888/
+curl http://127.0.0.1:12488/
 ```
 
 **Test management API:**
 ```bash
-curl http://127.0.0.1:9090/admin/info
+curl http://127.0.0.1:12490/admin/info
 ```
 
 ## Use as Template

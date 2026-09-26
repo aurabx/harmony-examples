@@ -56,12 +56,6 @@ module = ""
 [middleware_types.policies]
 module = ""
 
-[middleware_types.cookie_auth]
-module = ""
-
-[middleware_types.naughty_nice]
-module = ""
-
 [middleware_types.transform]
 module = ""
 
@@ -94,7 +88,7 @@ token = "dasher-dancer-prancer-vixen"  # Replace with Fleet credentials
 connection.host = "registry.northpole.internal"
 connection.protocol = "https"
 connection.base_path = "/api/v2024"
-authentication = "authentications.elf_cookie_auth"
+authentication = "elf_cookie_auth"
 timeout_secs = 30
 
 # Elf Production Management System
@@ -102,7 +96,7 @@ timeout_secs = 30
 connection.host = "epms.workshop.northpole.internal"
 connection.protocol = "https"
 connection.base_path = "/production"
-authentication = "authentications.elf_cookie_auth"
+authentication = "elf_cookie_auth"
 timeout_secs = 60
 
 # Reindeer Fleet Logistics
@@ -110,7 +104,7 @@ timeout_secs = 60
 connection.host = "fleet.sleigh.northpole.internal"
 connection.protocol = "https"
 connection.base_path = "/logistics"
-authentication = "authentications.reindeer_auth"
+authentication = "reindeer_auth"
 timeout_secs = 45
 
 # Gift Delivery Confirmation Service
@@ -118,5 +112,5 @@ timeout_secs = 45
 connection.host = "delivery.christmas.northpole.internal"
 connection.protocol = "https"
 connection.base_path = "/confirm"
-authentication = "authentications.elf_cookie_auth"
+authentication = "elf_cookie_auth"
 timeout_secs = 120  # Extended for chimney-to-chimney operations

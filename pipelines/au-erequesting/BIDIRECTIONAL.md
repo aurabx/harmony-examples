@@ -8,11 +8,11 @@ This example demonstrates a complete bidirectional integration with two compleme
 ## Quick Start
 
 ```bash
-cd /Users/xtfer/working/runbeam/runbeam-workspace/projects/harmony-examples/pipelines/au-erequesting
-./demo-both.sh
+cd pipelines/au-erequesting
+./demo-bidirectional.sh
 ```
 
-This runs both pipelines with all required backends and executes comprehensive tests.
+This starts both backends and Harmony, then sends requests through both pipelines. The automated test is `htest --examples-dir . run au-erequesting`, run from the harmony-examples root.
 
 ## Architecture
 
@@ -31,7 +31,7 @@ This runs both pipelines with all required backends and executes comprehensive t
         │                                                          │
         │                 ┌───────────────────────┐               │
         │                 │  FHIR→API Pipeline   │               │
-        └────────────────►│  /fhir                ├──────────────►
+        └────────────────►│  /fhir-bundle         ├──────────────►
                           │  (POST FHIR Bundle)   │
                           └───────────────────────┘
                                     │
@@ -46,20 +46,23 @@ This runs both pipelines with all required backends and executes comprehensive t
 au-erequesting/
 ├── config.toml                          # Harmony configuration
 ├── pipelines/
-│   ├── au-erequesting.toml             # Forward: HTTP→FHIR→HTTP
-│   └── fhir-to-api.toml                # Reverse: FHIR→API
+│   ├── http-to-fhir.toml               # Forward: HTTP→FHIR→HTTP
+│   └── fhir-to-http.toml               # Reverse: FHIR→API
 ├── transforms/
 │   ├── http-request-to-fhir.json       # HTTP query params → FHIR bundle
 │   ├── fhir-response-to-http.json      # FHIR bundle → simplified HTTP
 │   └── fhir-to-api-request.json        # FHIR bundle → API request
-├── server.py                            # FHIR server (8888)
-├── api_backend.py                       # API backend (8889)
+├── fhir-server.py                       # FHIR server (8888)
+├── http-server.py                       # API backend (8889)
 ├── request.json                         # FHIR bundle template
-├── demo.sh                              # Forward flow demo
-├── demo-both.sh                         # Bidirectional demo
+├── demo-forward.sh                      # Forward flow demo
+├── demo-bidirectional.sh                # Bidirectional demo
+├── test.toml                            # htest cases
+├── hooks/                               # htest setup and test hooks
 ├── README.md                            # Forward flow documentation
 ├── REVERSE-FLOW.md                      # Reverse flow documentation
-└── QUICKSTART.md                        # Quick start guide
+├── MANUAL.md                            # Manual setup guide
+└── BIDIRECTIONAL.md                     # This file
 ```
 
 ## Pipeline 1: Forward Flow (HTTP → FHIR)
@@ -96,7 +99,7 @@ curl 'http://127.0.0.1:8080/service-requests?providerId=8003621566684455'
 
 ## Pipeline 2: Reverse Flow (FHIR → API)
 
-**Endpoint**: `POST /fhir` (application/fhir+json)
+**Endpoint**: `POST /fhir-bundle` (application/fhir+json)
 
 **Flow**:
 1. FHIR client POSTs complete bundle
@@ -109,7 +112,7 @@ curl 'http://127.0.0.1:8080/service-requests?providerId=8003621566684455'
 curl -X POST \
   -H "Content-Type: application/fhir+json" \
   -d @request.json \
-  http://127.0.0.1:8080/fhir
+  http://127.0.0.1:8080/fhir-bundle
 ```
 
 **Example Response** (201 Created):
@@ -131,7 +134,7 @@ curl -X POST \
 
 ## Services
 
-### FHIR Server (`server.py`, Port 8888)
+### FHIR Server (`fhir-server.py`, Port 8888)
 
 **Endpoints**:
 - `GET /health` - Health check
@@ -139,7 +142,7 @@ curl -X POST \
 
 **Purpose**: Echo server that accepts AU eRequesting bundles and returns a configured response.
 
-### API Backend (`api_backend.py`, Port 8889)
+### API Backend (`http-server.py`, Port 8889)
 
 **Endpoints**:
 - `GET /health` - Health check
@@ -208,10 +211,18 @@ Both pipelines use `middleware.left` and `middleware.right` for clarity:
 
 ## Running Tests
 
+### htest
+
+From the harmony-examples root:
+
+```bash
+htest --examples-dir . run au-erequesting
+```
+
 ### Full Bidirectional Demo
 
 ```bash
-./demo-both.sh
+./demo-bidirectional.sh
 ```
 
 Tests:
@@ -222,7 +233,7 @@ Tests:
 ### Forward Flow Only
 
 ```bash
-./demo.sh
+./demo-forward.sh
 ```
 
 ### Manual Testing
@@ -232,8 +243,8 @@ In separate terminals:
 **Terminal 1: Start services**
 ```bash
 # Start all three services
-python3 server.py 8888 &
-python3 api_backend.py 8889 &
+python3 fhir-server.py 8888 &
+python3 http-server.py 8889 &
 harmony --config ./config.toml &
 ```
 
@@ -247,7 +258,7 @@ curl 'http://127.0.0.1:8080/service-requests?providerId=8003621566684455' | jq
 curl -X POST \
   -H "Content-Type: application/fhir+json" \
   -d @request.json \
-  http://127.0.0.1:8080/fhir | jq
+  http://127.0.0.1:8080/fhir-bundle | jq
 
 # Check stored orders
 curl http://127.0.0.1:8889/orders | jq
@@ -295,7 +306,7 @@ connection.protocol = "https"
 
 ### Add Persistent Storage
 
-Modify `api_backend.py` to use database instead of in-memory storage.
+Modify `http-server.py` to use database instead of in-memory storage.
 
 ### Add AU eRequesting Validation
 
@@ -321,7 +332,7 @@ Enhance transforms to handle:
 
 - **README.md**: Forward flow details
 - **REVERSE-FLOW.md**: Reverse flow details and API reference
-- **QUICKSTART.md**: Fast setup guide
+- **MANUAL.md**: Manual setup guide
 - **BIDIRECTIONAL.md**: This file
 
 ## Performance

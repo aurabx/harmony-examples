@@ -27,8 +27,9 @@ enable_wireguard = false
 interface = "wg0"
 
 [network.default.http]
-bind_address = "0.0.0.0"  # Listen on all interfaces
-bind_port = 8087          # Use port 8087
+bind_address = "0.0.0.0"
+# Sits inside the dicomweb port_block (11500-11599 in pipelines.json).
+bind_port = 11587
 
 # ------------------------
 # Logging
@@ -68,6 +69,8 @@ module=""
 #-------------------------
 [targets.orthanc]
 connection.host = "localhost"
-connection.port = 4242
+# htest publishes the Orthanc container's DICOM port (4242) at host 11542 —
+# see test.toml [[service]] orthanc.docker_ports.
+connection.port = 11542
 connection.protocol = "dicom"
 timeout_secs = 60

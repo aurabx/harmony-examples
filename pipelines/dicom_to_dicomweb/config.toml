@@ -15,7 +15,7 @@ interface = "wg0"
 
 [network.default.tcp_config]
 bind_address = "0.0.0.0"
-bind_port = 11112
+bind_port = 12212
 
 [logging]
 log_to_file = true
@@ -23,12 +23,12 @@ log_file_path = "./tmp/dicom_to_dicomweb.log"
 
 [peers.listener_config]
 connection.host = "0.0.0.0"
-connection.port = 11112
+connection.port = 12212
 connection.protocol = "dicom"
 
 [targets.orthanc]
 connection.host = "localhost"
-connection.port = 8042
+connection.port = 12242
 connection.base_path = "/dicom-web"
 connection.protocol = "http"
 

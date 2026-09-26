@@ -20,7 +20,8 @@ interface = "wg0"
 
 [network.http_net.http]
 bind_address = "127.0.0.1"
-bind_port = 8080
+# Sits inside the webhook-to-fhir port_block (12100-12199 in pipelines.json).
+bind_port = 12180
 
 # Logging
 [logging]
@@ -54,10 +55,14 @@ module = ""
 [middleware_types.json_extractor]
 module = ""
 
-# Target definition - FHIR server backend
+# Target definition - FHIR server backend. Points at htest's embedded webhook
+# mock so tests can assert on the FHIR payload Harmony forwards. Port sits
+# inside the webhook-to-fhir port_block (12100-12199 in pipelines.json) and
+# matches the mock service in test.toml. Replace with a real FHIR server for
+# production use.
 [targets.fhir_server]
-connection.host = "hapi.fhir.org"
-connection.port = 443
-connection.protocol = "https"
-connection.base_path = "/baseR4"
+connection.host = "127.0.0.1"
+connection.port = 12101
+connection.protocol = "http"
+connection.base_path = "/Patient"
 timeout_secs = 60

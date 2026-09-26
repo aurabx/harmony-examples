@@ -46,18 +46,18 @@ To use this pipeline in your Harmony deployment, follow the [Adding Pipelines gu
 ## Configuration
 
 - **Proxy ID**: `harmony-http3-listener`
-- **HTTP/3 Listener**: `0.0.0.0:443` (UDP/QUIC)
-- **HTTP Listener**: `127.0.0.1:8080` (TCP, optional fallback)
+- **HTTP/3 Listener**: `127.0.0.1:12801` (UDP/QUIC). Use `0.0.0.0:443` in production.
+- **HTTP Listener**: `127.0.0.1:12800` (TCP, optional fallback)
 - **Endpoint Path**: `/api`
-- **Backend**: HTTP connection to `localhost:9000`
+- **Backend**: HTTP connection to `localhost:12802`
 - **Log File**: `./tmp/harmony_http3_listener.log`
 
 ### HTTP/3 Network Configuration
 
 ```toml
 [network.http3_net.http3]
-bind_address = "0.0.0.0"    # UDP bind address
-bind_port = 443              # Standard HTTPS port
+bind_address = "127.0.0.1"  # UDP bind address (use "0.0.0.0" in production)
+bind_port = 12801            # UDP port (443 is the standard HTTPS port)
 cert_path = "./certs/server.crt"   # TLS certificate (PEM)
 key_path = "./certs/server.key"    # TLS private key (PEM)
 ```
@@ -82,7 +82,7 @@ key_path = "./certs/server.key"    # TLS private key (PEM)
 2. Start a backend HTTP server (for testing):
    ```bash
    # Simple Python server
-   python3 -m http.server 9000
+   python3 -m http.server 12802
    ```
 
 3. From the project root, run Harmony:
@@ -91,8 +91,8 @@ key_path = "./certs/server.key"    # TLS private key (PEM)
    ```
 
 4. The service will start with:
-   - HTTP/3 on UDP port 443
-   - HTTP/1.x on TCP port 8080 (fallback)
+   - HTTP/3 on UDP port 12801
+   - HTTP/1.x on TCP port 12800 (fallback)
 
 ## Testing
 
@@ -100,10 +100,10 @@ key_path = "./certs/server.key"    # TLS private key (PEM)
 
 ```bash
 # Test HTTP/3 connection (use --insecure for self-signed certs)
-curl --http3 -k https://localhost:443/api
+curl --http3 -k https://localhost:12801/api
 
 # POST with JSON data over HTTP/3
-curl --http3 -k -X POST https://localhost:443/api/resource \
+curl --http3 -k -X POST https://localhost:12801/api/resource \
   -H "Content-Type: application/json" \
   -d '{"message": "Hello via HTTP/3!"}'
 ```
@@ -112,12 +112,12 @@ curl --http3 -k -X POST https://localhost:443/api/resource \
 
 ```bash
 # Standard HTTP request
-curl http://127.0.0.1:8080/api
+curl http://127.0.0.1:12800/api
 ```
 
 ### Expected Behavior
 
-1. HTTP/3 client connects to Harmony via QUIC on port 443
+1. HTTP/3 client connects to Harmony via QUIC on UDP port 12801
 2. TLS 1.3 handshake completes (built into QUIC)
 3. Request is processed through the pipeline
 4. Harmony forwards to backend via standard HTTP
@@ -131,12 +131,12 @@ This example shows that a single network can serve both HTTP/1.x and HTTP/3:
 # TCP-based HTTP/1.x and HTTP/2
 [network.http3_net.http]
 bind_address = "127.0.0.1"
-bind_port = 8080
+bind_port = 12800
 
 # UDP-based HTTP/3 (QUIC)
 [network.http3_net.http3]
-bind_address = "0.0.0.0"
-bind_port = 443
+bind_address = "127.0.0.1"
+bind_port = 12801
 ```
 
 Both adapters serve the same pipelines and endpoints.
@@ -145,7 +145,7 @@ Both adapters serve the same pipelines and endpoints.
 
 - `config.toml` - Main configuration file with HTTP/3 listener
 - `pipelines/http3-listener.toml` - Pipeline definition
-- `certs/` - TLS certificates (you must create these)
+- `certs/` - TLS certificates (gitignored; create them as shown above, or let `htest run http3-listener` generate a throwaway pair)
 - `tmp/` - Created at runtime for logs and temporary storage
 
 ## Troubleshooting
@@ -155,7 +155,7 @@ Both adapters serve the same pipelines and endpoints.
 - Generate test certificates using the OpenSSL command above
 
 **Client can't connect via HTTP/3?**
-- Verify UDP port 443 is open (not just TCP)
+- Verify the UDP port (12801 here, 443 in production) is open, not just TCP
 - Check firewall rules allow UDP traffic
 - Ensure client supports HTTP/3 (curl needs `--http3` flag)
 

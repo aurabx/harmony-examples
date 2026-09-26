@@ -11,6 +11,12 @@ pub struct TestConfig {
     /// Human-readable title for this test suite.
     pub title: Option<String>,
 
+    /// Optional skip marker. When present, the pipeline is reported as skipped
+    /// and no services, Harmony, or hooks are spawned. Skipping is not a
+    /// failure. This replaces "no test.toml" as the way to declare that an
+    /// example cannot be tested.
+    pub skip: Option<SkipConfig>,
+
     /// Harmony process configuration.
     pub harmony: HarmonyConfig,
 
@@ -24,6 +30,41 @@ pub struct TestConfig {
 
     /// Optional shell hooks for setup/teardown and imperative tests (DICOM, etc.).
     pub hooks: Option<HooksConfig>,
+}
+
+/// Marks a pipeline as intentionally not runnable under htest.
+///
+/// The `reason` is shown by `htest list` and `htest run` so a reader always
+/// knows *why* an example is skipped. An empty reason is rejected at parse
+/// time: a skip without justification hides the reason the example exists.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "SkipConfigRaw")]
+pub struct SkipConfig {
+    pub reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SkipConfigRaw {
+    reason: Option<String>,
+}
+
+impl TryFrom<SkipConfigRaw> for SkipConfig {
+    type Error = String;
+
+    fn try_from(raw: SkipConfigRaw) -> Result<Self, Self::Error> {
+        // Serde does not distinguish [skip] with no reason from [skip] with
+        // reason = "" once deserialized, so accept both shapes and reject
+        // both here. The error names the offending field so a user editing
+        // test.toml sees exactly what to fix.
+        let reason = raw.reason.unwrap_or_default();
+        if reason.trim().is_empty() {
+            return Err(
+                "[skip] block requires a non-empty `reason` explaining why the example is skipped"
+                    .to_string(),
+            );
+        }
+        Ok(SkipConfig { reason })
+    }
 }
 
 /// Configuration for the Harmony process itself.
@@ -69,7 +110,13 @@ fn default_timeout() -> u64 {
 }
 
 /// A background service to start before running tests.
+///
+/// Exactly one service kind must be set: `command`, `docker_image`, `mock`,
+/// or `harmony_config`. The choice is enforced at parse time via
+/// `ServiceConfigRaw::try_into` — any other combination is a config error, not
+/// a runtime surprise.
 #[derive(Debug, Deserialize)]
+#[serde(try_from = "ServiceConfigRaw")]
 pub struct ServiceConfig {
     /// Identifier used in log output.
     pub name: String,
@@ -81,7 +128,6 @@ pub struct ServiceConfig {
     pub workdir: Option<String>,
 
     /// Environment variables for the process.
-    #[serde(default)]
     pub env: HashMap<String, String>,
 
     /// Pull and run a Docker image.
@@ -91,12 +137,19 @@ pub struct ServiceConfig {
     pub docker_name: Option<String>,
 
     /// Port mappings for Docker in "host:container" format.
-    #[serde(default)]
     pub docker_ports: Vec<String>,
 
     /// Environment variables for the Docker container.
-    #[serde(default)]
     pub docker_env: HashMap<String, String>,
+
+    /// Volume mounts for Docker in "host:container" or "host:container:ro" format.
+    /// Relative host paths are resolved against the pipeline directory at
+    /// container start time; absolute paths pass through unchanged.
+    pub docker_volumes: Vec<String>,
+
+    /// Extra flags passed to `docker run` between the generated flags and the
+    /// image reference. Each entry is one argv element; no shell interpretation.
+    pub docker_args: Vec<String>,
 
     /// Start an embedded mock server by name.
     /// Supported: "jmix", "dicomweb", "webhook", "mcp-echo", "file-server"
@@ -105,12 +158,111 @@ pub struct ServiceConfig {
     /// Port for the embedded mock server.
     pub mock_port: Option<u16>,
 
+    /// Path to a Harmony config file (relative to the pipeline directory).
+    /// The service is started from the same Harmony binary the main process uses.
+    pub harmony_config: Option<String>,
+
     /// Readiness probe for this service.
     pub readiness: Option<ReadinessProbe>,
 }
 
-/// A single HTTP test case.
+/// Wire-shape mirror of `ServiceConfig` used only for deserialization.
+///
+/// Serde deserializes into this raw struct and then `TryFrom` validates that
+/// exactly one service kind is set. Keeping the wire shape here means the
+/// public `ServiceConfig` cannot represent an invalid combination.
 #[derive(Debug, Deserialize)]
+struct ServiceConfigRaw {
+    name: String,
+    command: Option<Vec<String>>,
+    workdir: Option<String>,
+    #[serde(default)]
+    env: HashMap<String, String>,
+    docker_image: Option<String>,
+    docker_name: Option<String>,
+    #[serde(default)]
+    docker_ports: Vec<String>,
+    #[serde(default)]
+    docker_env: HashMap<String, String>,
+    #[serde(default)]
+    docker_volumes: Vec<String>,
+    #[serde(default)]
+    docker_args: Vec<String>,
+    mock: Option<String>,
+    mock_port: Option<u16>,
+    harmony_config: Option<String>,
+    readiness: Option<ReadinessProbe>,
+}
+
+impl TryFrom<ServiceConfigRaw> for ServiceConfig {
+    type Error = String;
+
+    fn try_from(raw: ServiceConfigRaw) -> Result<Self, Self::Error> {
+        let kinds = [
+            ("command", raw.command.is_some()),
+            ("docker_image", raw.docker_image.is_some()),
+            ("mock", raw.mock.is_some()),
+            ("harmony_config", raw.harmony_config.is_some()),
+        ];
+        let set: Vec<&str> = kinds.iter().filter_map(|(k, on)| on.then_some(*k)).collect();
+
+        // docker_args and docker_volumes are only meaningful for a docker
+        // service. Reject them at parse time on any other kind (or none) so a
+        // misplaced field is a config error, not a silent no-op.
+        if raw.docker_image.is_none() {
+            let mut docker_only: Vec<&str> = Vec::new();
+            if !raw.docker_args.is_empty() {
+                docker_only.push("docker_args");
+            }
+            if !raw.docker_volumes.is_empty() {
+                docker_only.push("docker_volumes");
+            }
+            if !docker_only.is_empty() {
+                return Err(format!(
+                    "service '{}' sets {} without docker_image; these fields require a docker service",
+                    raw.name,
+                    docker_only.join(", ")
+                ));
+            }
+        }
+
+        match set.len() {
+            0 => Err(format!(
+                "service '{}' must specify exactly one of: command, docker_image, mock, harmony_config",
+                raw.name
+            )),
+            1 => Ok(ServiceConfig {
+                name: raw.name,
+                command: raw.command,
+                workdir: raw.workdir,
+                env: raw.env,
+                docker_image: raw.docker_image,
+                docker_name: raw.docker_name,
+                docker_ports: raw.docker_ports,
+                docker_env: raw.docker_env,
+                docker_volumes: raw.docker_volumes,
+                docker_args: raw.docker_args,
+                mock: raw.mock,
+                mock_port: raw.mock_port,
+                harmony_config: raw.harmony_config,
+                readiness: raw.readiness,
+            }),
+            _ => Err(format!(
+                "service '{}' sets more than one service kind ({}); pick exactly one of: command, docker_image, mock, harmony_config",
+                raw.name,
+                set.join(", ")
+            )),
+        }
+    }
+}
+
+/// A single HTTP test case.
+///
+/// The `try_from` shim validates fields whose correctness depends on the
+/// containing test (regex compilation errors are reported against
+/// `expect.body_matches` with the test name in the message).
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "TestCaseRaw")]
 pub struct TestCase {
     /// Human-readable test name shown in output.
     pub name: String,
@@ -120,6 +272,38 @@ pub struct TestCase {
 
     /// Expected outcomes. All specified conditions must pass.
     pub expect: ExpectConfig,
+}
+
+/// Wire-shape mirror of `TestCase` used only for deserialization.
+#[derive(Debug, Deserialize)]
+struct TestCaseRaw {
+    name: String,
+    request: RequestConfig,
+    expect: ExpectConfig,
+}
+
+impl TryFrom<TestCaseRaw> for TestCase {
+    type Error = String;
+
+    fn try_from(raw: TestCaseRaw) -> Result<Self, Self::Error> {
+        // Compile-check any body_matches regex at parse time so a broken
+        // pattern is reported once against the test that owns it, not per
+        // request. The compiled value is discarded; http.rs recompiles on
+        // demand — a validated pattern is guaranteed to compile again.
+        if let Some(pattern) = raw.expect.body_matches.as_deref() {
+            regex::Regex::new(pattern).map_err(|e| {
+                format!(
+                    "test '{}': invalid body_matches regex {:?}: {}",
+                    raw.name, pattern, e
+                )
+            })?;
+        }
+        Ok(TestCase {
+            name: raw.name,
+            request: raw.request,
+            expect: raw.expect,
+        })
+    }
 }
 
 /// HTTP request configuration for a test case.
@@ -170,6 +354,19 @@ pub struct ExpectConfig {
 
     /// Response header that must be present.
     pub header_present: Option<String>,
+
+    /// Regex the response body must match anywhere.
+    ///
+    /// Validated for compilation at parse time (see `TestCase` try_from) so
+    /// broken patterns fail loading rather than every request.
+    pub body_matches: Option<String>,
+
+    /// Response headers whose values must each contain the given substring.
+    ///
+    /// The check is case-sensitive on the value, uses the first value when
+    /// a header has multiple values, and treats a missing header as failure.
+    #[serde(default)]
+    pub header_contains: HashMap<String, String>,
 }
 
 /// Accepts either a single status code or a list.
@@ -216,4 +413,330 @@ pub struct HooksConfig {
 
     /// Script to run during cleanup (after everything else). Optional.
     pub teardown: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(source: &str) -> Result<TestConfig, toml::de::Error> {
+        toml::from_str::<TestConfig>(source)
+    }
+
+    #[test]
+    fn parses_harmony_config_service() {
+        let src = r#"
+[harmony]
+config = "config-a/harmony-config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:11114"
+
+[[service]]
+name = "harmony-b"
+harmony_config = "config-b/harmony-config.toml"
+
+[service.readiness]
+tcp = "127.0.0.1:18080"
+"#;
+        let cfg = parse(src).expect("parse should succeed");
+        assert_eq!(cfg.service.len(), 1);
+        let svc = &cfg.service[0];
+        assert_eq!(svc.name, "harmony-b");
+        assert_eq!(svc.harmony_config.as_deref(), Some("config-b/harmony-config.toml"));
+        assert!(svc.command.is_none());
+        assert!(svc.docker_image.is_none());
+        assert!(svc.mock.is_none());
+    }
+
+    #[test]
+    fn rejects_harmony_config_combined_with_command() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[service]]
+name = "conflict"
+harmony_config = "config-b/harmony-config.toml"
+command = ["/bin/true"]
+"#;
+        let err = parse(src).expect_err("mutual exclusion must fail parsing");
+        let msg = err.to_string();
+        assert!(msg.contains("more than one service kind"), "unexpected error: {}", msg);
+        assert!(msg.contains("harmony_config"), "error should name the offending fields: {}", msg);
+        assert!(msg.contains("command"), "error should name the offending fields: {}", msg);
+    }
+
+    #[test]
+    fn rejects_harmony_config_combined_with_docker_image() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[service]]
+name = "conflict"
+harmony_config = "config-b/harmony-config.toml"
+docker_image = "orthanc/orthanc"
+docker_name = "orthanc"
+"#;
+        let err = parse(src).expect_err("mutual exclusion must fail parsing");
+        assert!(err.to_string().contains("more than one service kind"));
+    }
+
+    #[test]
+    fn rejects_harmony_config_combined_with_mock() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[service]]
+name = "conflict"
+harmony_config = "config-b/harmony-config.toml"
+mock = "webhook"
+mock_port = 9999
+"#;
+        let err = parse(src).expect_err("mutual exclusion must fail parsing");
+        assert!(err.to_string().contains("more than one service kind"));
+    }
+
+    #[test]
+    fn parses_docker_service_with_volumes_and_args() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[service]]
+name = "orthanc"
+docker_image = "orthanc/orthanc"
+docker_name = "harmony-orthanc"
+docker_ports = ["4242:4242", "8042:8042"]
+docker_volumes = [
+  "orthanc.json:/etc/orthanc/orthanc.json:ro",
+  "/tmp/orthanc-db:/var/lib/orthanc/db",
+]
+docker_args = ["--memory", "512m"]
+"#;
+        let cfg = parse(src).expect("parse should succeed");
+        let svc = &cfg.service[0];
+        assert_eq!(svc.docker_volumes.len(), 2);
+        assert_eq!(svc.docker_volumes[0], "orthanc.json:/etc/orthanc/orthanc.json:ro");
+        assert_eq!(svc.docker_args, vec!["--memory".to_string(), "512m".to_string()]);
+    }
+
+    #[test]
+    fn rejects_docker_volumes_without_docker_image() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[service]]
+name = "misplaced-volumes"
+command = ["/bin/true"]
+docker_volumes = ["/tmp/host:/container"]
+"#;
+        let err = parse(src).expect_err("docker_volumes without docker_image must fail");
+        let msg = err.to_string();
+        assert!(msg.contains("docker_volumes"), "unexpected error: {}", msg);
+        assert!(msg.contains("without docker_image"), "unexpected error: {}", msg);
+    }
+
+    #[test]
+    fn rejects_docker_args_without_docker_image() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[service]]
+name = "misplaced-args"
+mock = "webhook"
+mock_port = 9999
+docker_args = ["--memory", "512m"]
+"#;
+        let err = parse(src).expect_err("docker_args without docker_image must fail");
+        let msg = err.to_string();
+        assert!(msg.contains("docker_args"), "unexpected error: {}", msg);
+        assert!(msg.contains("without docker_image"), "unexpected error: {}", msg);
+    }
+
+    #[test]
+    fn parses_body_matches_regex() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[test]]
+name = "regex-ok"
+request = { url = "http://127.0.0.1:8080/x" }
+expect = { body_matches = "foo(bar)?" }
+"#;
+        let cfg = parse(src).expect("parse should succeed");
+        assert_eq!(cfg.test.len(), 1);
+        assert_eq!(
+            cfg.test[0].expect.body_matches.as_deref(),
+            Some("foo(bar)?")
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_body_matches_regex_with_test_name() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[test]]
+name = "regex-broken"
+request = { url = "http://127.0.0.1:8080/x" }
+expect = { body_matches = "[" }
+"#;
+        let err = parse(src).expect_err("invalid regex must fail parsing");
+        let msg = err.to_string();
+        assert!(msg.contains("regex-broken"), "error should name the test: {}", msg);
+        assert!(msg.contains("body_matches"), "error should name the field: {}", msg);
+    }
+
+    #[test]
+    fn parses_header_contains_map() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[test]]
+name = "hdr-contains"
+request = { url = "http://127.0.0.1:8080/x" }
+expect = { header_contains = { "X-Foo" = "bar" } }
+"#;
+        let cfg = parse(src).expect("parse should succeed");
+        let hc = &cfg.test[0].expect.header_contains;
+        assert_eq!(hc.get("X-Foo").map(String::as_str), Some("bar"));
+    }
+
+    #[test]
+    fn parses_skip_block_with_reason() {
+        let src = r#"
+[skip]
+reason = "Illustrative example, not a supported pipeline"
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+"#;
+        let cfg = parse(src).expect("skip with reason should parse");
+        let skip = cfg.skip.expect("skip block should be present");
+        assert_eq!(skip.reason, "Illustrative example, not a supported pipeline");
+    }
+
+    #[test]
+    fn rejects_skip_block_without_reason() {
+        let src = r#"
+[skip]
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+"#;
+        let err = parse(src).expect_err("skip without reason must fail parsing");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("non-empty `reason`"),
+            "error should name the missing reason: {}",
+            msg
+        );
+    }
+
+    #[test]
+    fn rejects_skip_block_with_empty_reason() {
+        let src = r#"
+[skip]
+reason = ""
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+"#;
+        let err = parse(src).expect_err("skip with empty reason must fail parsing");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("non-empty `reason`"),
+            "error should name the empty reason: {}",
+            msg
+        );
+    }
+
+    #[test]
+    fn rejects_skip_block_with_whitespace_reason() {
+        let src = r#"
+[skip]
+reason = "   "
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+"#;
+        let err = parse(src).expect_err("skip with whitespace-only reason must fail parsing");
+        assert!(err.to_string().contains("non-empty `reason`"));
+    }
+
+    #[test]
+    fn parses_without_skip_block() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+"#;
+        let cfg = parse(src).expect("config without [skip] should parse");
+        assert!(cfg.skip.is_none());
+    }
+
+    #[test]
+    fn rejects_service_with_no_kind() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[service]]
+name = "empty"
+"#;
+        let err = parse(src).expect_err("service with no kind must fail parsing");
+        assert!(err.to_string().contains("must specify exactly one"));
+    }
 }

@@ -3,7 +3,7 @@
 /// Handles starting/stopping Harmony, background services (local processes and Docker
 /// containers), and ensures cleanup happens even on panic or early exit via RAII guards.
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 use anyhow::{Context, Result};
 use tokio::process::{Child, Command};
@@ -50,6 +50,21 @@ impl ManagedProcess {
         self.child.as_ref().and_then(|c| c.id())
     }
 
+    /// Return the exit status if the process has already exited, without blocking.
+    ///
+    /// `Ok(None)` means the process is still running. Readiness polling calls
+    /// this so a service that dies at startup (for example because its port is
+    /// taken) fails the run instead of being masked by another listener.
+    pub fn try_wait(&mut self) -> Result<Option<ExitStatus>> {
+        let child = self
+            .child
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("Process '{}' has already been killed", self.name))?;
+        child
+            .try_wait()
+            .with_context(|| format!("Failed to check whether process '{}' is running", self.name))
+    }
+
     /// Force-kill the process with SIGKILL and wait for it to be reaped.
     ///
     /// Used for deterministic teardown between pipelines. The default `Drop`
@@ -94,12 +109,20 @@ pub struct ManagedContainer {
 
 impl ManagedContainer {
     /// Start a Docker container. Removes any existing container with the same name first.
+    ///
+    /// `volumes` entries are expected to be already resolved (relative host
+    /// paths turned absolute against the pipeline dir); each becomes a
+    /// verbatim `-v <entry>` pair. `extra_args` are inserted between the
+    /// generated flags and the image reference, each as its own argv element —
+    /// no shell interpretation.
     pub async fn start(
         service_name: &str,
         container_name: &str,
         image: &str,
         ports: &[String],
         env: &std::collections::HashMap<String, String>,
+        volumes: &[String],
+        extra_args: &[String],
         log_path: &Path,
     ) -> Result<Self> {
         // Remove any stale container with this name.
@@ -114,14 +137,7 @@ impl ManagedContainer {
             .with_context(|| format!("Failed to create log file for Docker container '{}'", container_name))?;
         let stderr_file = log_file.try_clone()?;
 
-        let args = vec!["run", "-d", "--name", container_name];
-        let port_args: Vec<String> = ports.iter().flat_map(|p| vec!["-p".to_string(), p.clone()]).collect();
-        let env_args: Vec<String> = env.iter().flat_map(|(k, v)| vec!["-e".to_string(), format!("{}={}", k, v)]).collect();
-
-        let mut full_args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-        full_args.extend(port_args);
-        full_args.extend(env_args);
-        full_args.push(image.to_string());
+        let full_args = build_docker_run_argv(container_name, image, ports, env, volumes, extra_args);
 
         let status = Command::new("docker")
             .args(&full_args)
@@ -139,6 +155,77 @@ impl ManagedContainer {
             name: service_name.to_string(),
             container_name: container_name.to_string(),
         })
+    }
+}
+
+/// Deterministic docker-run argv builder.
+///
+/// Order is fixed:
+///   run -d --name <name> -p ... -e ... -v ... <extra_args...> <image>
+///
+/// `env` is a HashMap and thus unordered; entries are sorted by key here so
+/// callers get a stable argv for a given input.
+pub(crate) fn build_docker_run_argv(
+    container_name: &str,
+    image: &str,
+    ports: &[String],
+    env: &std::collections::HashMap<String, String>,
+    volumes: &[String],
+    extra_args: &[String],
+) -> Vec<String> {
+    let mut argv: Vec<String> = vec![
+        "run".to_string(),
+        "-d".to_string(),
+        "--name".to_string(),
+        container_name.to_string(),
+    ];
+    for p in ports {
+        argv.push("-p".to_string());
+        argv.push(p.clone());
+    }
+    let mut env_pairs: Vec<(&String, &String)> = env.iter().collect();
+    env_pairs.sort_by(|a, b| a.0.cmp(b.0));
+    for (k, v) in env_pairs {
+        argv.push("-e".to_string());
+        argv.push(format!("{}={}", k, v));
+    }
+    for vol in volumes {
+        argv.push("-v".to_string());
+        argv.push(vol.clone());
+    }
+    for a in extra_args {
+        argv.push(a.clone());
+    }
+    argv.push(image.to_string());
+    argv
+}
+
+/// Resolve one `docker_volumes` entry against a pipeline directory.
+///
+/// A volume string is `host:container` or `host:container:<opts>`. Only the
+/// first component (the host path) is rewritten. Host paths starting with
+/// `/` or `~`, or Windows drive-letter prefixes (`C:\...`), pass through
+/// unchanged. Anything else is joined onto `pipeline_dir`. No shell
+/// expansion of `~` — Docker treats those verbatim, so we do too.
+pub(crate) fn resolve_volume(volume: &str, pipeline_dir: &Path) -> String {
+    // Windows drive-letter guard: a single ASCII alpha followed by ':'.
+    let mut chars = volume.chars();
+    if let (Some(c), Some(':')) = (chars.next(), chars.next()) {
+        if c.is_ascii_alphabetic() {
+            return volume.to_string();
+        }
+    }
+
+    match volume.split_once(':') {
+        Some((host, rest)) => {
+            if host.is_empty() || host.starts_with('/') || host.starts_with('~') {
+                volume.to_string()
+            } else {
+                let resolved = pipeline_dir.join(host);
+                format!("{}:{}", resolved.display(), rest)
+            }
+        }
+        None => volume.to_string(),
     }
 }
 
@@ -210,25 +297,70 @@ impl RunningService {
             RunningService::Container(c) => &c.name,
         }
     }
+
+    /// The local child process behind this service, if it has one.
+    ///
+    /// Docker containers return `None`: the `docker run -d` client exits as
+    /// soon as the container starts, so there is no child to watch.
+    pub fn process_mut(&mut self) -> Option<&mut ManagedProcess> {
+        match self {
+            RunningService::Process(p) => Some(p),
+            RunningService::Container(_) => None,
+        }
+    }
+}
+
+/// Log file that captures a service's stdout and stderr.
+pub fn service_log_path(tmp_dir: &Path, service_name: &str) -> PathBuf {
+    tmp_dir.join(format!("{}.log", service_name))
 }
 
 pub async fn start_service(
     service: &ServiceConfig,
     pipeline_dir: &Path,
     tmp_dir: &Path,
+    harmony_bin: &str,
 ) -> Result<RunningService> {
+    if let Some(harmony_config) = &service.harmony_config {
+        let config_path = pipeline_dir.join(harmony_config);
+        if !config_path.exists() {
+            anyhow::bail!(
+                "Service '{}' harmony_config not found: {}",
+                service.name,
+                config_path.display()
+            );
+        }
+
+        let log_path = service_log_path(tmp_dir, &service.name);
+        let mut cmd = Command::new(harmony_bin);
+        cmd.arg("--config")
+            .arg(&config_path)
+            .current_dir(pipeline_dir)
+            .envs(&service.env);
+
+        let process = ManagedProcess::spawn_with_log(&service.name, &log_path, &mut cmd).await?;
+        return Ok(RunningService::Process(process));
+    }
+
     if let Some(image) = &service.docker_image {
         let container_name = service
             .docker_name
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("Service '{}' has docker_image but no docker_name", service.name))?;
-        let log_path = tmp_dir.join(format!("{}.log", service.name));
+        let log_path = service_log_path(tmp_dir, &service.name);
+        let resolved_volumes: Vec<String> = service
+            .docker_volumes
+            .iter()
+            .map(|v| resolve_volume(v, pipeline_dir))
+            .collect();
         let container = ManagedContainer::start(
             &service.name,
             container_name,
             image,
             &service.docker_ports,
             &service.docker_env,
+            &resolved_volumes,
+            &service.docker_args,
             &log_path,
         )
         .await?;
@@ -248,7 +380,7 @@ pub async fn start_service(
         // Ensure workdir exists.
         tokio::fs::create_dir_all(&workdir).await?;
 
-        let log_path = tmp_dir.join(format!("{}.log", service.name));
+        let log_path = service_log_path(tmp_dir, &service.name);
         let mut cmd = Command::new(&argv[0]);
         cmd.args(&argv[1..])
             .current_dir(&workdir)
@@ -259,13 +391,45 @@ pub async fn start_service(
     }
 
     anyhow::bail!(
-        "Service '{}' must specify one of: command, docker_image, mock",
+        "Service '{}' must specify one of: command, docker_image, mock, harmony_config",
         service.name
     )
 }
 
+/// Build the `bash` command that will invoke a hook script.
+///
+/// Kept as a pure builder returning `std::process::Command` so unit tests can
+/// inspect the env vars it sets without spawning a process. The runner
+/// converts the result into `tokio::process::Command` and attaches stdio.
+///
+/// Every hook receives:
+/// - `TMP_DIR` — the pipeline's `tmp/` directory
+/// - `PIPELINE_DIR` — the pipeline directory
+/// - `HTEST_LIB` — absolute path to the shared shell library (`htest/hooks/lib.sh`)
+/// - `HTEST_HOOKS_DIR` — the directory containing `HTEST_LIB` and its Python helpers
+pub fn build_hook_command(
+    script_path: &Path,
+    pipeline_dir: &Path,
+    tmp_dir: &Path,
+    hooks_dir: &Path,
+) -> std::process::Command {
+    let mut cmd = std::process::Command::new("bash");
+    cmd.arg(script_path)
+        .current_dir(pipeline_dir)
+        .env("TMP_DIR", tmp_dir)
+        .env("PIPELINE_DIR", pipeline_dir)
+        .env("HTEST_LIB", hooks_dir.join("lib.sh"))
+        .env("HTEST_HOOKS_DIR", hooks_dir);
+    cmd
+}
+
 /// Run a shell hook script and return whether it succeeded.
-pub async fn run_hook(script_path: &Path, pipeline_dir: &Path, tmp_dir: &Path) -> Result<bool> {
+pub async fn run_hook(
+    script_path: &Path,
+    pipeline_dir: &Path,
+    tmp_dir: &Path,
+    hooks_dir: &Path,
+) -> Result<bool> {
     if !script_path.exists() {
         anyhow::bail!("Hook script not found: {}", script_path.display());
     }
@@ -281,11 +445,9 @@ pub async fn run_hook(script_path: &Path, pipeline_dir: &Path, tmp_dir: &Path) -
     let log_file = std::fs::File::create(&log_path)?;
     let stderr_file = log_file.try_clone()?;
 
-    let status = Command::new("bash")
-        .arg(script_path)
-        .current_dir(pipeline_dir)
-        .env("TMP_DIR", tmp_dir)
-        .env("PIPELINE_DIR", pipeline_dir)
+    let std_cmd = build_hook_command(script_path, pipeline_dir, tmp_dir, hooks_dir);
+    let mut cmd = Command::from(std_cmd);
+    let status = cmd
         .stdout(log_file)
         .stderr(stderr_file)
         .status()
@@ -297,17 +459,15 @@ pub async fn run_hook(script_path: &Path, pipeline_dir: &Path, tmp_dir: &Path) -
 
 /// Resolve the `harmony` binary to test against.
 ///
-/// If `HARMONY_BIN` is set it is used verbatim and nothing is built — an explicit
-/// escape hatch for CI or a prebuilt binary. Otherwise harmony-proxy is built
-/// fresh (debug) and the freshly built binary is returned, so tests never run
-/// against a stale installed binary (AURA-2392).
+/// harmony-proxy is built fresh (debug) every run and the freshly built binary
+/// is returned, so tests never run against a stale installed binary (AURA-2392).
+/// Every service that needs Harmony (including the `harmony_config` service
+/// kind) uses this same binary, so all Harmony processes in a run come from
+/// the same build.
 ///
-/// `examples_dir` is the harmony-examples root; harmony-proxy is expected as its
-/// sibling, overridable via `HARMONY_PROXY_DIR`.
+/// `examples_dir` is the harmony-examples root; harmony-proxy is expected as
+/// its sibling, overridable via `HARMONY_PROXY_DIR`.
 pub async fn resolve_harmony_bin(examples_dir: &Path) -> Result<String> {
-    if let Ok(explicit) = std::env::var("HARMONY_BIN") {
-        return Ok(explicit);
-    }
     let proxy_dir = harmony_proxy_dir(examples_dir)?;
     let bin = build_harmony(&proxy_dir).await?;
     Ok(bin.to_string_lossy().into_owned())
@@ -338,8 +498,7 @@ fn harmony_proxy_dir(examples_dir: &Path) -> Result<PathBuf> {
 
     if !candidate.is_dir() {
         anyhow::bail!(
-            "harmony-proxy not found at '{}'. Set HARMONY_PROXY_DIR to its path, \
-             or HARMONY_BIN to a prebuilt binary.",
+            "harmony-proxy not found at '{}'. Set HARMONY_PROXY_DIR to its path.",
             candidate.display()
         );
     }
@@ -463,5 +622,137 @@ pub async fn kill_port(port: u16) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    #[test]
+    fn docker_run_argv_order_is_stable() {
+        let mut env = HashMap::new();
+        env.insert("B".to_string(), "2".to_string());
+        env.insert("A".to_string(), "1".to_string());
+
+        let argv = build_docker_run_argv(
+            "harmony-orthanc",
+            "orthanc/orthanc",
+            &["4242:4242".to_string(), "8042:8042".to_string()],
+            &env,
+            &[
+                "/abs/host/orthanc.json:/etc/orthanc/orthanc.json:ro".to_string(),
+                "/abs/db:/var/lib/orthanc/db".to_string(),
+            ],
+            &["--memory".to_string(), "512m".to_string()],
+        );
+
+        assert_eq!(
+            argv,
+            vec![
+                "run".to_string(),
+                "-d".to_string(),
+                "--name".to_string(),
+                "harmony-orthanc".to_string(),
+                "-p".to_string(),
+                "4242:4242".to_string(),
+                "-p".to_string(),
+                "8042:8042".to_string(),
+                "-e".to_string(),
+                "A=1".to_string(),
+                "-e".to_string(),
+                "B=2".to_string(),
+                "-v".to_string(),
+                "/abs/host/orthanc.json:/etc/orthanc/orthanc.json:ro".to_string(),
+                "-v".to_string(),
+                "/abs/db:/var/lib/orthanc/db".to_string(),
+                "--memory".to_string(),
+                "512m".to_string(),
+                "orthanc/orthanc".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn resolves_relative_volume_host_against_pipeline_dir() {
+        let dir = PathBuf::from("/pipelines/orthanc");
+        let out = resolve_volume("orthanc.json:/etc/orthanc/orthanc.json:ro", &dir);
+        assert_eq!(out, "/pipelines/orthanc/orthanc.json:/etc/orthanc/orthanc.json:ro");
+    }
+
+    #[test]
+    fn passes_absolute_volume_host_through_unchanged() {
+        let dir = PathBuf::from("/pipelines/orthanc");
+        let out = resolve_volume("/tmp/db:/var/lib/orthanc/db", &dir);
+        assert_eq!(out, "/tmp/db:/var/lib/orthanc/db");
+    }
+
+    #[test]
+    fn passes_tilde_volume_host_through_unchanged() {
+        let dir = PathBuf::from("/pipelines/orthanc");
+        let out = resolve_volume("~/data:/var/lib/orthanc/db", &dir);
+        assert_eq!(out, "~/data:/var/lib/orthanc/db");
+    }
+
+    #[test]
+    fn passes_windows_drive_letter_volume_through_unchanged() {
+        let dir = PathBuf::from("/pipelines/orthanc");
+        let out = resolve_volume("C:\\host\\data:/var/lib/orthanc/db", &dir);
+        assert_eq!(out, "C:\\host\\data:/var/lib/orthanc/db");
+    }
+
+    /// Assert that `build_hook_command` populates `HTEST_LIB` and
+    /// `HTEST_HOOKS_DIR` and that they point at real files/directories on
+    /// disk when given the repository's actual `htest/hooks` path.
+    #[test]
+    fn hook_command_sets_htest_lib_and_hooks_dir() {
+        use std::ffi::OsStr;
+
+        // CARGO_MANIFEST_DIR is the htest crate root (harmony-examples/htest).
+        // The shared hooks directory sits next to src/ at htest/hooks/.
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let hooks_dir = manifest_dir.join("hooks");
+        assert!(
+            hooks_dir.is_dir(),
+            "expected htest/hooks/ to exist at {}",
+            hooks_dir.display()
+        );
+
+        let pipeline_dir = manifest_dir.clone();
+        let tmp_dir = manifest_dir.clone();
+        let script = manifest_dir.join("hooks/lib.sh"); // any real path; not executed
+
+        let cmd = build_hook_command(&script, &pipeline_dir, &tmp_dir, &hooks_dir);
+
+        let mut htest_lib: Option<PathBuf> = None;
+        let mut htest_hooks_dir: Option<PathBuf> = None;
+        for (k, v) in cmd.get_envs() {
+            let value = match v {
+                Some(v) => PathBuf::from(v),
+                None => continue,
+            };
+            if k == OsStr::new("HTEST_LIB") {
+                htest_lib = Some(value);
+            } else if k == OsStr::new("HTEST_HOOKS_DIR") {
+                htest_hooks_dir = Some(value);
+            }
+        }
+
+        let htest_lib = htest_lib.expect("HTEST_LIB env var must be set on hook command");
+        let htest_hooks_dir =
+            htest_hooks_dir.expect("HTEST_HOOKS_DIR env var must be set on hook command");
+
+        assert!(
+            htest_lib.is_file(),
+            "HTEST_LIB should point at an existing file, got {}",
+            htest_lib.display()
+        );
+        assert!(
+            htest_hooks_dir.is_dir(),
+            "HTEST_HOOKS_DIR should point at an existing directory, got {}",
+            htest_hooks_dir.display()
+        );
     }
 }

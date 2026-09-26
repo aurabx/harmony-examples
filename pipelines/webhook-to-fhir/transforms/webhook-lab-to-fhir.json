@@ -1,137 +1,96 @@
 [
   {
-    "comment": "Extract lab result data from webhook payload",
+    "comment": "Harmony calls this spec with {\"data\": <request body>, \"context\": {...}} and forwards the output's data field, so the webhook payload sits at data.data. Shift literals (#value) cannot contain dots, and harmony-jolt 0.7.0 default turns array literals into index-keyed objects, so URL constants and array values are staged here and placed by the shift.",
+    "operation": "default",
+    "spec": {
+      "consts": {
+        "identifier_system": "http://webhook.source/lab-result-id",
+        "loinc_system": "http://loinc.org",
+        "ucum_system": "http://unitsofmeasure.org",
+        "interpretation_system": "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation",
+        "category_system": "http://terminology.hl7.org/CodeSystem/observation-category",
+        "profile": "http://hl7.org/fhir/StructureDefinition/Observation"
+      }
+    }
+  },
+  {
+    "comment": "Map webhook fields to FHIR Observation fields. The subject and performer ids are staged under refs so the next step can prefix them with their resource type.",
     "operation": "shift",
     "spec": {
       "data": {
-        "id": "id",
-        "result_id": "id",
-        "observation_id": "id",
-        "patient_id": "patient_ref",
-        "patient_ref": "patient_ref",
-        "test_code": "code",
-        "code": "code",
-        "loinc_code": "code",
-        "test_name": "code_display",
-        "code_display": "code_display",
-        "value": "value",
-        "result_value": "value",
-        "numeric_value": "value_quantity",
-        "value_quantity": "value_quantity",
-        "unit": "unit",
-        "units": "unit",
-        "reference_range_low": "ref_low",
-        "ref_low": "ref_low",
-        "reference_range_high": "ref_high",
-        "ref_high": "ref_high",
-        "status": "status",
-        "result_status": "status",
-        "interpretation": "interpretation",
-        "abnormal_flag": "interpretation",
-        "collected_at": "effectiveDateTime",
-        "collection_date": "effectiveDateTime",
-        "effective_date": "effectiveDateTime",
-        "issued": "issued",
-        "issued_at": "issued",
-        "performer": "performer_ref",
-        "performer_id": "performer_ref",
-        "lab_id": "performer_ref"
-      },
-      "event": "event_type",
-      "timestamp": "meta_timestamp"
-    }
-  },
-  {
-    "comment": "Build FHIR Observation structure",
-    "operation": "shift",
-    "spec": {
-      "id": "identifier[0].value",
-      "status": "status",
-      "code": "code.coding[0].code",
-      "code_display": "code.coding[0].display",
-      "patient_ref": "subject.reference",
-      "value_quantity": "valueQuantity.value",
-      "unit": "valueQuantity.unit",
-      "ref_low": "referenceRange[0].low.value",
-      "ref_high": "referenceRange[0].high.value",
-      "interpretation": "interpretation[0].coding[0].code",
-      "effectiveDateTime": "effectiveDateTime",
-      "issued": "issued",
-      "performer_ref": "performer[0].reference"
-    }
-  },
-  {
-    "comment": "Add FHIR Observation defaults",
-    "operation": "default",
-    "spec": {
-      "resourceType": "Observation",
-      "meta": {
-        "profile": [
-          "http://hl7.org/fhir/StructureDefinition/Observation"
-        ]
-      },
-      "identifier": [
-        {
-          "system": "http://webhook.source/lab-result-id"
-        }
-      ],
-      "status": "final",
-      "category": [
-        {
-          "coding": [
-            {
-              "system": "http://terminology.hl7.org/CodeSystem/observation-category",
-              "code": "laboratory",
-              "display": "Laboratory"
-            }
-          ]
-        }
-      ],
-      "code": {
-        "coding": [
-          {
-            "system": "http://loinc.org"
-          }
-        ]
-      },
-      "subject": {
-        "type": "Patient"
-      },
-      "valueQuantity": {
-        "system": "http://unitsofmeasure.org"
-      },
-      "interpretation": [
-        {
-          "coding": [
-            {
-              "system": "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation"
-            }
-          ]
-        }
-      ],
-      "referenceRange": [
-        {
-          "low": {
-            "system": "http://unitsofmeasure.org"
+        "data": {
+          "id|result_id|observation_id": {
+            "@": "data.identifier[0].value",
+            "@(3,consts.identifier_system)": "data.identifier[0].system"
           },
-          "high": {
-            "system": "http://unitsofmeasure.org"
+          "patient_id|patient_ref": {
+            "@": "refs.subject.reference",
+            "#Patient": "refs.subject.type"
+          },
+          "test_code|code|loinc_code": {
+            "@": "data.code.coding[0].code",
+            "@(3,consts.loinc_system)": "data.code.coding[0].system"
+          },
+          "test_name|code_display": "data.code.coding[0].display",
+          "value|result_value|numeric_value|value_quantity": {
+            "@": "data.valueQuantity.value",
+            "@(3,consts.ucum_system)": "data.valueQuantity.system"
+          },
+          "unit|units": "data.valueQuantity.unit",
+          "reference_range_low|ref_low": "data.referenceRange[0].low.value",
+          "reference_range_high|ref_high": "data.referenceRange[0].high.value",
+          "status|result_status": "data.status",
+          "interpretation|abnormal_flag": {
+            "@": "data.interpretation[0].coding[0].code",
+            "@(3,consts.interpretation_system)": "data.interpretation[0].coding[0].system"
+          },
+          "collected_at|collection_date|effective_date": "data.effectiveDateTime",
+          "issued|issued_at": "data.issued",
+          "performer|performer_id|lab_id": {
+            "@": "refs.performer.reference",
+            "#Organization": "refs.performer.type"
           }
         }
-      ]
+      },
+      "consts": {
+        "category_system": {
+          "@": "data.category[0].coding[0].system",
+          "#laboratory": "data.category[0].coding[0].code",
+          "#Laboratory": "data.category[0].coding[0].display"
+        },
+        "profile": "data.meta.profile[0]"
+      }
     }
   },
   {
-    "comment": "Format references with resource type prefixes",
+    "comment": "Turn each staged id into a literal reference such as Patient/12345. The wildcard only visits references that exist.",
     "operation": "modify-overwrite-beta",
     "spec": {
-      "subject": {
-        "reference": "=concat('Patient/', @(2,subject.reference))"
-      },
-      "performer": {
-        "0": {
-          "reference": "=concat('Organization/', @(3,performer[0].reference))"
+      "refs": {
+        "*": {
+          "reference": "=concat(@(1,type),'/',@(1,reference))"
         }
+      }
+    }
+  },
+  {
+    "comment": "Place the prefixed references on the Observation.",
+    "operation": "shift",
+    "spec": {
+      "data": "data",
+      "refs": {
+        "subject": "data.subject",
+        "performer": "data.performer[0]"
+      }
+    }
+  },
+  {
+    "comment": "Add FHIR Observation defaults.",
+    "operation": "default",
+    "spec": {
+      "data": {
+        "resourceType": "Observation",
+        "status": "final"
       }
     }
   }

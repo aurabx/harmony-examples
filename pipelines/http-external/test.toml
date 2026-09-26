@@ -1,0 +1,87 @@
+title = "External API Gateway"
+
+# backend.py is a local echo backend. It serves 13688 (inside this
+# example's 13600-13699 port_block) and logs every request it receives as a
+# REQUEST line in tmp/backend-requests.log. config.toml targets it directly,
+# so the test runs the committed config. hooks/tests.sh reads that log to
+# prove which requests Harmony forwarded, then exercises the rate limit.
+[[service]]
+name = "backend"
+# -u keeps stdout unbuffered so the service log is complete on failure.
+command = ["python3", "-u", "backend.py", "13688", "tmp/backend-requests.log"]
+
+[service.readiness]
+http = "http://127.0.0.1:13688/health"
+timeout_secs = 15
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+# A TCP probe sends no HTTP request, so it does not use any of the rate
+# limit budget that hooks/tests.sh counts.
+tcp = "127.0.0.1:13600"
+timeout_secs = 30
+
+# ------------------------------------------------------------------------
+# Allowed requests. Each body can only come from the backend: it echoes
+# the method and path it received under "server": "http-external-backend".
+# ------------------------------------------------------------------------
+
+[[test]]
+name = "GET on an allowed path is proxied to the backend"
+[test.request]
+url = "http://127.0.0.1:13600/api/items"
+[test.expect]
+status = 200
+body_contains = "http-external-backend"
+body_matches = '"method":\s*"GET",\s*"path":\s*"/api/items"'
+
+[[test]]
+name = "POST on an allowed path is proxied with its body"
+[test.request]
+url = "http://127.0.0.1:13600/api/items"
+method = "POST"
+body = '{"name":"widget"}'
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+status = 200
+body_contains = "http-external-backend"
+body_matches = '"method":\s*"POST",\s*"path":\s*"/api/items"'
+
+# ------------------------------------------------------------------------
+# Denied requests. The policies middleware turns a path rule denial into
+# 403 Forbidden (AccessDenied) and a method rule denial into 405.
+# hooks/tests.sh checks that none of these reached the backend.
+# ------------------------------------------------------------------------
+
+[[test]]
+name = "Path under /admin/ is blocked with 403"
+[test.request]
+url = "http://127.0.0.1:13600/admin/settings"
+[test.expect]
+status = 403
+body_not_contains = "http-external-backend"
+
+[[test]]
+name = "Path under /internal/ is blocked with 403"
+[test.request]
+url = "http://127.0.0.1:13600/internal/metrics"
+[test.expect]
+status = 403
+body_not_contains = "http-external-backend"
+
+[[test]]
+name = "DELETE is not in the allowed methods and is blocked with 405"
+[test.request]
+url = "http://127.0.0.1:13600/api/items/1"
+method = "DELETE"
+[test.expect]
+status = 405
+body_not_contains = "http-external-backend"
+
+# The rate limit case (100 requests per 60 s, then 429) sends about 100
+# requests, so it runs in hooks/tests.sh rather than as [[test]] cases.
+[hooks]
+tests = "hooks/tests.sh"

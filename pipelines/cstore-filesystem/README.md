@@ -46,7 +46,7 @@ cstore-filesystem/
 
 The configuration sets up:
 1. A **Filesystem Storage** backend rooted at `./data`.
-2. A **DICOM SCP** endpoint on port 11112 that accepts C-STORE.
+2. A **DICOM SCP** endpoint on port 11312 that accepts C-STORE.
 3. A **Storage Backend** service that archives the received files to `./data/archive`.
 
 ## Usage
@@ -58,7 +58,7 @@ The configuration sets up:
 
 2. Send a DICOM file using `storescu` (from DCMTK):
    ```bash
-   storescu -v -aet TEST_SCU -aec HARMONY_SCP localhost 11112 path/to/test.dcm
+   storescu -v -aet TEST_SCU -aec HARMONY_SCP localhost 11312 path/to/test.dcm
    ```
 
 3. Verify the file was stored:

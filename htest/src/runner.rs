@@ -3,22 +3,44 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use anyhow::Result;
 
-use crate::config::TestConfig;
+use crate::config::{ReadinessProbe, ServiceConfig, StatusExpect, TestConfig};
 use crate::http::{run_test, TestResult};
 use crate::mocks::{start_mock, MockServer};
 use crate::process::{
-    remove_stale_harmony_containers, run_hook, start_harmony, start_service, wait_port_released,
-    RunningService,
+    remove_stale_harmony_containers, run_hook, service_log_path, start_harmony, start_service,
+    wait_port_released, RunningService,
 };
 use crate::readiness::wait_ready;
 use crate::report;
 
 /// The final outcome of a pipeline test run.
+///
+/// `passed` is true for a genuine pass AND for a skipped pipeline. Skip is
+/// intentional; treating it as failure would force callers to special-case
+/// every exit-code check. Callers who need to distinguish the three states
+/// read `skipped` alongside `passed`.
 pub struct RunOutcome {
     pub pipeline_id: String,
     pub passed: bool,
+    pub skipped: bool,
+    pub skip_reason: Option<String>,
     pub results: Vec<TestResult>,
     pub hook_tests_passed: Option<bool>,
+}
+
+/// Pure decision: does this parsed config declare a skip? Returns the
+/// `RunOutcome` a skipped run should produce, with no I/O. Kept separate so
+/// runner tests can cover the short-circuit without spawning anything.
+pub fn skip_outcome_for(pipeline_id: &str, config: &TestConfig) -> Option<RunOutcome> {
+    let skip = config.skip.as_ref()?;
+    Some(RunOutcome {
+        pipeline_id: pipeline_id.to_string(),
+        passed: true,
+        skipped: true,
+        skip_reason: Some(skip.reason.clone()),
+        results: Vec::new(),
+        hook_tests_passed: None,
+    })
 }
 
 /// Run all tests for a single pipeline.
@@ -30,6 +52,8 @@ pub async fn run_pipeline(
     pipeline_dir: &Path,
     _examples_dir: &Path,
     harmony_bin: &str,
+    hooks_dir: &Path,
+    strict: bool,
 ) -> Result<RunOutcome> {
     // Load test.toml
     let test_toml_path = pipeline_dir.join("test.toml");
@@ -48,6 +72,26 @@ pub async fn run_pipeline(
     let title = config.title.as_deref().unwrap_or(pipeline_id);
     report::print_header(title, pipeline_id);
 
+    // Skip short-circuit: a `[skip]` block declares the example is not
+    // runnable. Report it and return without touching services, Harmony,
+    // or hooks. Strict validation is also bypassed — a skipped example is
+    // by definition not being run.
+    if let Some(outcome) = skip_outcome_for(pipeline_id, &config) {
+        if let Some(reason) = outcome.skip_reason.as_deref() {
+            report::print_skipped(reason);
+        }
+        return Ok(outcome);
+    }
+
+    // Strict mode: reject mixed 2xx / 4xx-5xx status lists BEFORE any service
+    // or Harmony process is spawned. Failing here leaves no processes to clean
+    // up and no listeners to unbind.
+    if strict {
+        if let Err(msg) = validate_strict(&config) {
+            anyhow::bail!(msg);
+        }
+    }
+
     // Set up tmp dir
     let tmp_dir = pipeline_dir.join("tmp");
     tokio::fs::create_dir_all(&tmp_dir).await?;
@@ -57,7 +101,7 @@ pub async fn run_pipeline(
         if let Some(ref setup) = hooks.setup {
             let script_path = pipeline_dir.join(setup);
             report::print_section("Setup hook");
-            let ok = run_hook(&script_path, pipeline_dir, &tmp_dir).await
+            let ok = run_hook(&script_path, pipeline_dir, &tmp_dir, hooks_dir).await
                 .map_err(|e| anyhow::anyhow!("Setup hook failed: {}", e))?;
             if !ok {
                 anyhow::bail!("Setup hook exited with non-zero status for '{}'", pipeline_id);
@@ -85,22 +129,47 @@ pub async fn run_pipeline(
 
             // Wait for readiness
             if let Some(ref probe) = service.readiness {
-                wait_ready(probe, &service.name).await?;
+                wait_ready(probe, &service.name, None).await?;
             }
 
             mock_servers.push(mock);
             continue;
         }
 
-        let svc = start_service(service, pipeline_dir, &tmp_dir).await
+        // Same reasoning as the Harmony port check below: a leftover process on
+        // the service's port would answer its readiness probe while our own
+        // process fails to bind and exits.
+        if let Some(port) = service_port_to_check(service) {
+            ensure_port_free(port, &format!("service '{}'", service.name))?;
+        }
+
+        let mut svc = start_service(service, pipeline_dir, &tmp_dir, harmony_bin)
+            .await
             .map_err(|e| anyhow::anyhow!("Failed to start service '{}': {}", service.name, e))?;
         report::print_ok(&format!("'{}' started", service.name));
 
         // Wait for service readiness
         if let Some(ref probe) = service.readiness {
             report::print_status(&format!("Waiting for '{}' to be ready...", service.name));
-            wait_ready(probe, &service.name).await
-                .map_err(|e| anyhow::anyhow!("Service '{}' readiness failed: {}", service.name, e))?;
+            // Only local processes write useful output to the service log;
+            // a Docker service's log holds just the `docker run` output.
+            let log_hint = match &svc {
+                RunningService::Process(_) => format!(
+                    "\nCheck logs: {}",
+                    service_log_path(&tmp_dir, &service.name).display()
+                ),
+                RunningService::Container(_) => String::new(),
+            };
+            wait_ready(probe, &service.name, svc.process_mut())
+                .await
+                .map_err(|e| {
+                    anyhow::anyhow!(
+                        "Service '{}' readiness failed: {}{}",
+                        service.name,
+                        e,
+                        log_hint
+                    )
+                })?;
             report::print_ok(&format!("'{}' is ready", service.name));
         }
 
@@ -127,7 +196,7 @@ pub async fn run_pipeline(
 
     // Wait for Harmony readiness
     report::print_status("Waiting for Harmony to be ready...");
-    wait_ready(&config.harmony.readiness, "harmony")
+    wait_ready(&config.harmony.readiness, "harmony", Some(&mut harmony))
         .await
         .map_err(|e| anyhow::anyhow!("Harmony readiness failed: {}\nCheck logs: {}", e, tmp_dir.join("harmony.log").display()))?;
     report::print_ok("Harmony is ready");
@@ -149,7 +218,7 @@ pub async fn run_pipeline(
         if let Some(ref tests_hook) = hooks.tests {
             let script_path = pipeline_dir.join(tests_hook);
             report::print_section("Running hook tests");
-            let ok = run_hook(&script_path, pipeline_dir, &tmp_dir).await
+            let ok = run_hook(&script_path, pipeline_dir, &tmp_dir, hooks_dir).await
                 .unwrap_or(false);
             if ok {
                 report::print_ok("Hook tests passed");
@@ -164,7 +233,7 @@ pub async fn run_pipeline(
     if let Some(ref hooks) = config.hooks {
         if let Some(ref teardown) = hooks.teardown {
             let script_path = pipeline_dir.join(teardown);
-            let _ = run_hook(&script_path, pipeline_dir, &tmp_dir).await;
+            let _ = run_hook(&script_path, pipeline_dir, &tmp_dir, hooks_dir).await;
         }
     }
 
@@ -196,6 +265,8 @@ pub async fn run_pipeline(
     Ok(RunOutcome {
         pipeline_id: pipeline_id.to_string(),
         passed,
+        skipped: false,
+        skip_reason: None,
         results,
         hook_tests_passed,
     })
@@ -203,23 +274,74 @@ pub async fn run_pipeline(
 
 /// Check that the port implied by a readiness probe is not already in use.
 /// Returns an error with a clear message if something is already listening there.
-fn check_port_free(probe: &crate::config::ReadinessProbe) -> Result<()> {
+fn check_port_free(probe: &ReadinessProbe) -> Result<()> {
     let port = extract_port(probe);
     let Some(port) = port else { return Ok(()) };
+    ensure_port_free(port, "Harmony")
+}
 
+/// Fail if anything is already listening on `127.0.0.1:<port>`.
+///
+/// `owner` names what needs the port (for example `Harmony` or
+/// `service 'backend'`) so the error says which start-up was refused.
+fn ensure_port_free(port: u16, owner: &str) -> Result<()> {
     // Attempt a TCP connect — if it succeeds, something is already listening.
     // This correctly detects wildcard listeners (0.0.0.0) that a bind() check
     // on 127.0.0.1 would miss.
-    match std::net::TcpStream::connect_timeout(
-        &format!("127.0.0.1:{}", port).parse().unwrap(),
-        std::time::Duration::from_millis(200),
-    ) {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    match std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(200)) {
         Ok(_) => anyhow::bail!(
-            "Port {} is already in use. Stop the conflicting process before running htest.\n\
+            "Port {} needed by {} is already in use. Stop the conflicting process before running htest.\n\
              You can find it with: lsof -i :{} -sTCP:LISTEN",
-            port, port
+            port, owner, port
         ),
         Err(_) => Ok(()), // connection refused — port is free
+    }
+}
+
+/// The local port to check is free before starting `service`, if any.
+///
+/// Only `command` and `harmony_config` services are checked. Their port is
+/// taken from the readiness probe, the same source the Harmony check uses.
+/// Mocks are skipped: they bind 127.0.0.1 in-process, so a same-address
+/// holder makes the bind fail loudly, and a wildcard holder loses 127.0.0.1
+/// traffic to the more specific mock binding. Docker services are not checked.
+fn service_port_to_check(service: &ServiceConfig) -> Option<u16> {
+    if service.command.is_none() && service.harmony_config.is_none() {
+        return None;
+    }
+    local_probe_port(service.readiness.as_ref()?)
+}
+
+/// Port a readiness probe targets, when its host is this machine.
+///
+/// Accepts `127.0.0.1`, `localhost`, and the bare `:port` TCP form. Any other
+/// host, or a `command`-only probe, returns `None` because there is no local
+/// port to check.
+fn local_probe_port(probe: &ReadinessProbe) -> Option<u16> {
+    let (host, port) = if let Some(url) = &probe.http {
+        split_url_host_port(url)?
+    } else if let Some(addr) = &probe.tcp {
+        let (host, port) = addr.rsplit_once(':')?;
+        (host.to_string(), port.parse().ok()?)
+    } else {
+        return None;
+    };
+    let host = host.to_ascii_lowercase();
+    matches!(host.as_str(), "" | "127.0.0.1" | "localhost").then_some(port)
+}
+
+/// Split an `http(s)://host[:port]/...` URL into host and port.
+/// Without an explicit port the scheme default (80 or 443) is used.
+fn split_url_host_port(url: &str) -> Option<(String, u16)> {
+    let after_scheme = url.splitn(3, '/').nth(2)?;
+    let host_port = after_scheme.split(['/', '?', '#']).next()?;
+    match host_port.rsplit_once(':') {
+        Some((host, port)) => Some((host.to_string(), port.parse().ok()?)),
+        None => {
+            let default = if url.starts_with("https://") { 443 } else { 80 };
+            Some((host_port.to_string(), default))
+        }
     }
 }
 
@@ -254,6 +376,28 @@ fn parse_port_from_url(url: &str) -> Option<u16> {
     if url.starts_with("https://") { Some(443) } else { Some(80) }
 }
 
+/// Reject any test whose `status` list mixes a 2xx (200..=299) code with any
+/// 4xx or 5xx code. Under `--strict`, this runs before any service starts so
+/// the pipeline never spawns Harmony for a test the user has already told us
+/// is contradictory.
+///
+/// Pure: takes a parsed `TestConfig`, returns a fixed-format error string.
+pub fn validate_strict(config: &TestConfig) -> Result<(), String> {
+    for test in &config.test {
+        if let StatusExpect::Many(codes) = &test.expect.status {
+            let has_2xx = codes.iter().any(|c| (200..=299).contains(c));
+            let has_4xx_5xx = codes.iter().any(|c| (400..=599).contains(c));
+            if has_2xx && has_4xx_5xx {
+                return Err(format!(
+                    "strict: mixed 2xx and 4xx/5xx status list in test '{}'",
+                    test.name
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Discover all pipeline directories that have a `test.toml`.
 pub fn discover_pipelines(examples_dir: &Path) -> Vec<(String, PathBuf)> {
     let pipelines_dir = examples_dir.join("pipelines");
@@ -272,4 +416,374 @@ pub fn discover_pipelines(examples_dir: &Path) -> Vec<(String, PathBuf)> {
 
     found.sort_by(|a, b| a.0.cmp(&b.0));
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(src: &str) -> TestConfig {
+        toml::from_str::<TestConfig>(src).expect("parse should succeed")
+    }
+
+    #[test]
+    fn validate_strict_rejects_mixed_status_list() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[test]]
+name = "mixed"
+request = { url = "http://127.0.0.1:8080/x" }
+expect = { status = [200, 404] }
+"#;
+        let cfg = parse(src);
+        let err = validate_strict(&cfg).expect_err("mixed status list must fail strict");
+        assert_eq!(
+            err,
+            "strict: mixed 2xx and 4xx/5xx status list in test 'mixed'"
+        );
+    }
+
+    #[test]
+    fn validate_strict_accepts_all_2xx() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[test]]
+name = "ok"
+request = { url = "http://127.0.0.1:8080/x" }
+expect = { status = [200, 201, 204] }
+"#;
+        let cfg = parse(src);
+        assert!(validate_strict(&cfg).is_ok());
+    }
+
+    #[test]
+    fn validate_strict_accepts_single_status() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[test]]
+name = "single"
+request = { url = "http://127.0.0.1:8080/x" }
+expect = { status = 404 }
+"#;
+        let cfg = parse(src);
+        assert!(validate_strict(&cfg).is_ok());
+    }
+
+    #[test]
+    fn skip_outcome_for_returns_some_when_skip_set() {
+        let src = r#"
+[skip]
+reason = "Illustrative example only"
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+"#;
+        let cfg = parse(src);
+        let outcome = skip_outcome_for("santas-workshop", &cfg)
+            .expect("skip_outcome_for must return Some when [skip] is set");
+        assert_eq!(outcome.pipeline_id, "santas-workshop");
+        assert!(outcome.skipped);
+        assert!(outcome.passed, "skipped is not a failure");
+        assert_eq!(outcome.skip_reason.as_deref(), Some("Illustrative example only"));
+        assert!(outcome.results.is_empty());
+        assert!(outcome.hook_tests_passed.is_none());
+    }
+
+    #[test]
+    fn skip_outcome_for_returns_none_without_skip_block() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+"#;
+        let cfg = parse(src);
+        assert!(skip_outcome_for("basic-echo", &cfg).is_none());
+    }
+
+    #[test]
+    fn validate_strict_accepts_only_error_codes() {
+        let src = r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+[[test]]
+name = "errs"
+request = { url = "http://127.0.0.1:8080/x" }
+expect = { status = [404, 500] }
+"#;
+        let cfg = parse(src);
+        assert!(validate_strict(&cfg).is_ok());
+    }
+
+    fn probe(http: Option<&str>, tcp: Option<&str>, command: Option<&[&str]>) -> ReadinessProbe {
+        ReadinessProbe {
+            http: http.map(str::to_string),
+            http_status: None,
+            tcp: tcp.map(str::to_string),
+            command: command.map(|c| c.iter().map(|s| s.to_string()).collect()),
+            timeout_secs: 5,
+        }
+    }
+
+    #[test]
+    fn local_probe_port_reads_local_tcp_targets() {
+        assert_eq!(
+            local_probe_port(&probe(None, Some("127.0.0.1:13310"), None)),
+            Some(13310)
+        );
+        assert_eq!(
+            local_probe_port(&probe(None, Some("localhost:9000"), None)),
+            Some(9000)
+        );
+        assert_eq!(
+            local_probe_port(&probe(None, Some(":9001"), None)),
+            Some(9001)
+        );
+    }
+
+    #[test]
+    fn local_probe_port_reads_local_http_targets() {
+        let p = probe(Some("http://127.0.0.1:13188/health"), None, None);
+        assert_eq!(local_probe_port(&p), Some(13188));
+        let p = probe(Some("http://LocalHost:8080?x=1"), None, None);
+        assert_eq!(local_probe_port(&p), Some(8080));
+        let p = probe(Some("http://127.0.0.1/"), None, None);
+        assert_eq!(local_probe_port(&p), Some(80));
+        let p = probe(Some("https://localhost/"), None, None);
+        assert_eq!(local_probe_port(&p), Some(443));
+    }
+
+    #[test]
+    fn local_probe_port_skips_remote_hosts_and_command_probes() {
+        assert_eq!(
+            local_probe_port(&probe(None, Some("10.0.0.5:9000"), None)),
+            None
+        );
+        let p = probe(Some("http://example.com:8080/"), None, None);
+        assert_eq!(local_probe_port(&p), None);
+        let p = probe(None, None, Some(&["echoscu", "127.0.0.1", "11112"]));
+        assert_eq!(local_probe_port(&p), None);
+        assert_eq!(
+            local_probe_port(&probe(None, Some("127.0.0.1:notaport"), None)),
+            None
+        );
+    }
+
+    fn service_config(service_toml: &str) -> TestConfig {
+        parse(&format!(
+            r#"
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"
+
+{}
+"#,
+            service_toml
+        ))
+    }
+
+    #[test]
+    fn service_port_to_check_covers_command_and_harmony_config_services() {
+        let cfg = service_config(
+            r#"
+[[service]]
+name = "backend"
+command = ["python3", "-m", "http.server", "12388"]
+[service.readiness]
+http = "http://127.0.0.1:12388/"
+
+[[service]]
+name = "node-b"
+harmony_config = "nodes/node-b/config.toml"
+[service.readiness]
+tcp = "127.0.0.1:13310"
+"#,
+        );
+        assert_eq!(service_port_to_check(&cfg.service[0]), Some(12388));
+        assert_eq!(service_port_to_check(&cfg.service[1]), Some(13310));
+    }
+
+    #[test]
+    fn service_port_to_check_skips_mocks_docker_and_portless_probes() {
+        let cfg = service_config(
+            r#"
+[[service]]
+name = "mock"
+mock = "webhook"
+mock_port = 12001
+[service.readiness]
+http = "http://127.0.0.1:12001/_htest/received"
+
+[[service]]
+name = "orthanc"
+docker_image = "orthancteam/orthanc"
+docker_name = "harmony-orthanc"
+[service.readiness]
+http = "http://127.0.0.1:11180/system"
+
+[[service]]
+name = "cmd-probe"
+command = ["./server"]
+[service.readiness]
+command = ["true"]
+
+[[service]]
+name = "no-probe"
+command = ["./server"]
+"#,
+        );
+        for service in &cfg.service {
+            assert_eq!(
+                service_port_to_check(service),
+                None,
+                "service '{}'",
+                service.name
+            );
+        }
+    }
+
+    #[test]
+    fn ensure_port_free_refuses_busy_port() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+
+        let err = ensure_port_free(port, "service 'backend'")
+            .expect_err("a port with a listener must be refused");
+        let msg = err.to_string();
+        assert!(
+            msg.contains(&format!(
+                "Port {} needed by service 'backend' is already in use",
+                port
+            )),
+            "got: {}",
+            msg
+        );
+        // No "released port is free" check: tests run in parallel and
+        // another one can take the ephemeral port as soon as it is dropped.
+        drop(listener);
+    }
+
+    /// A scratch pipeline directory holding only a `test.toml`. Removed on drop.
+    struct ScratchPipeline(PathBuf);
+
+    impl ScratchPipeline {
+        fn new(test_toml: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("htest-runner-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).expect("create scratch pipeline dir");
+            std::fs::write(dir.join("test.toml"), test_toml).expect("write test.toml");
+            Self(dir)
+        }
+    }
+
+    impl Drop for ScratchPipeline {
+        fn drop(&mut self) {
+            // Best-effort cleanup of a temp dir; a leftover is harmless.
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Run a scratch pipeline and return its error. Harmony must never be
+    /// reached, so the binary path is deliberately invalid.
+    async fn run_expecting_error(pipeline: &ScratchPipeline) -> String {
+        let result = run_pipeline(
+            "scratch",
+            &pipeline.0,
+            &pipeline.0,
+            "/nonexistent/harmony",
+            &pipeline.0,
+            false,
+        )
+        .await;
+        match result {
+            Ok(_) => panic!("run_pipeline should fail before Harmony starts"),
+            Err(e) => e.to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn run_refuses_command_service_whose_port_is_busy() {
+        let stand_in = std::net::TcpListener::bind("127.0.0.1:0").expect("bind stand-in");
+        let port = stand_in.local_addr().expect("addr").port();
+        let pipeline = ScratchPipeline::new(&format!(
+            r#"
+[harmony]
+config = "config.toml"
+[harmony.readiness]
+tcp = "127.0.0.1:1"
+
+[[service]]
+name = "backend"
+command = ["sh", "-c", "sleep 30"]
+[service.readiness]
+tcp = "127.0.0.1:{}"
+timeout_secs = 5
+"#,
+            port
+        ));
+
+        let err = run_expecting_error(&pipeline).await;
+        assert!(
+            err.contains(&format!(
+                "Port {} needed by service 'backend' is already in use",
+                port
+            )),
+            "got: {}",
+            err
+        );
+    }
+
+    #[tokio::test]
+    async fn run_fails_when_service_exits_during_readiness() {
+        let pipeline = ScratchPipeline::new(
+            r#"
+[harmony]
+config = "config.toml"
+[harmony.readiness]
+tcp = "127.0.0.1:1"
+
+[[service]]
+name = "backend"
+command = ["sh", "-c", "exit 2"]
+[service.readiness]
+command = ["true"]
+timeout_secs = 5
+"#,
+        );
+
+        let err = run_expecting_error(&pipeline).await;
+        assert!(
+            err.contains(
+                "Service 'backend' readiness failed: 'backend' exited before it became ready"
+            ),
+            "got: {}",
+            err
+        );
+        assert!(err.contains("Check logs: "), "got: {}", err);
+        assert!(err.contains("backend.log"), "got: {}", err);
+    }
 }

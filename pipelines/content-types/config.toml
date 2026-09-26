@@ -38,7 +38,7 @@ interface = "wg0"
 
 [network.default.http]
 bind_address = "127.0.0.1"
-bind_port = 8080
+bind_port = 13280
 
 # Service registrations
 [services.http]

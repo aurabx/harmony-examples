@@ -1,28 +1,31 @@
 [
   {
+    "comment": "Pick AI request fields from the flattened C-STORE dataset. dicom_flatten keys tags as 8-digit uppercase hex (GGGGEEEE). The transform middleware wraps the request as {data, context}, so the dataset sits at data.dataset. Unmatched tags, the DIMSE command and the temp file path are dropped.",
     "operation": "shift",
     "spec": {
-      "(0010,0020)": "patient.id",
-      "(0010,0010)": "patient.name", 
-      "(0020,000D)": "study.uid",
-      "(0020,000E)": "study.seriesUid",
-      "(0008,0018)": "instance.uid",
-      "(0008,0060)": "imaging.modality",
-      "(0008,0020)": "study.date",
-      "(0008,1030)": "study.description",
-      "(0018,0015)": "imaging.bodyPart",
-      "(0008,0050)": "study.accessionNumber",
-      "(0008,0090)": "referringPhysician",
-      "*": "metadata.&"
+      "data": {
+        "dataset": {
+          "00100020": "patient.id",
+          "00100010": "patient.name",
+          "0020000D": "study.instanceUid",
+          "00080020": "study.date",
+          "00081030": "study.description",
+          "00080050": "study.accessionNumber",
+          "00080060": "imaging.modality",
+          "00180015": "imaging.bodyPart",
+          "0020000E": "imaging.seriesInstanceUid",
+          "00080018": "imaging.sopInstanceUid"
+        }
+      }
     }
   },
   {
+    "comment": "Static request metadata for the AI service.",
     "operation": "default",
     "spec": {
       "processing": {
         "requestType": "DICOM_ANALYSIS",
         "priority": "normal",
-        "timestamp": "${now}",
         "source": "pacs_gateway"
       }
     }

@@ -99,21 +99,20 @@ docker run -p 4242:4242 -p 8042:8042 orthancteam/orthanc
 
 ## How to Run
 
-### Quick Start with Demo Script
+### Quick Start with htest
 
-The easiest way to test this example is using the included demo script, which automatically sets up Orthanc and runs all tests:
+The easiest way to test this example is with htest. From the harmony-examples root:
 
 ```bash
-cd pipelines/dicom-scp
-./demo.sh
+htest --examples-dir . run dicom-scp
 ```
 
-The demo script will:
-1. Start an Orthanc instance as the DICOM backend
-2. Create test DICOM data and store it in Orthanc
-3. Start Harmony DICOM SCP
-4. Run comprehensive tests (C-ECHO, C-FIND, C-GET, C-MOVE, C-STORE)
-5. Display results and logs
+htest will:
+1. Start an Orthanc container as the DICOM backend
+2. Create a test DICOM file and store it in Orthanc
+3. Start the Harmony DICOM SCP
+4. Run the C-ECHO, C-FIND, C-GET, C-MOVE and C-STORE checks in `hooks/tests.sh`
+5. Stop Orthanc and Harmony
 
 ### Manual Setup
 

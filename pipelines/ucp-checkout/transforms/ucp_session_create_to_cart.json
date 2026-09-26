@@ -1,0 +1,34 @@
+[
+  {
+    "comment": "Harmony calls this spec with {\"data\": <body>, \"context\": {...}}. The output's data field becomes the new body. Map a UCP checkout create request to a backend cart: line_items become items (sku, title, unit_price, qty) and buyer becomes customer. Any other UCP field is dropped. The backend creates carts at POST /api/carts.",
+    "operation": "shift",
+    "spec": {
+      "data": {
+        "line_items": {
+          "*": {
+            "id": "data.items[&1].line_ref",
+            "item": {
+              "id": "data.items[&2].sku",
+              "title": "data.items[&2].title",
+              "price": "data.items[&2].unit_price"
+            },
+            "quantity": "data.items[&1].qty"
+          }
+        },
+        "buyer": {
+          "email": "data.customer.email",
+          "first_name": "data.customer.fname",
+          "last_name": "data.customer.lname"
+        }
+      },
+      "#/api/carts": "context.target_details.uri"
+    }
+  },
+  {
+    "comment": "Keep data present when the request had no mappable fields.",
+    "operation": "default",
+    "spec": {
+      "data": null
+    }
+  }
+]

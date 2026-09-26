@@ -1,44 +1,101 @@
 title = "FHIR Passthrough"
 
+# fhir-server.py is a local FHIR R4 stand-in. It serves /r4 on 12588
+# (inside this example's 12500-12599 port_block) and logs every FHIR
+# request it receives as a REQUEST line in tmp/fhir-server.log.
+# config.toml targets it directly, so the test runs the committed config.
+# hooks/tests.sh reads that log to prove what Harmony forwarded.
+[[service]]
+name = "fhir-server"
+# -u keeps stdout unbuffered so the log is complete when the hook reads it.
+command = ["python3", "-u", "fhir-server.py", "12588", "/r4"]
+
+[service.readiness]
+http = "http://127.0.0.1:12588/health"
+timeout_secs = 15
+
 [harmony]
 config = "config.toml"
 
 [harmony.readiness]
-# Any response (including 401) means Harmony is listening
-http = "http://127.0.0.1:8081/fhir/Patient"
+# Any response (including 401) means Harmony is listening. The probe has no
+# credentials, so it never reaches the stand-in.
+http = "http://127.0.0.1:12500/fhir/Patient"
 timeout_secs = 30
 
-[[test]]
-name = "Unauthenticated request returns 401 or 403"
-[test.request]
-url = "http://127.0.0.1:8081/fhir/Patient"
-[test.expect]
-status = [401, 403]
+# ------------------------------------------------------------------------
+# Authentication. Neither request may reach the stand-in; hooks/tests.sh
+# checks that only the four authenticated requests below were forwarded.
+# ------------------------------------------------------------------------
 
 [[test]]
-name = "Authenticated GET /fhir/Patient returns 200"
+name = "Unauthenticated request is rejected with 401"
 [test.request]
-url = "http://127.0.0.1:8081/fhir/Patient"
+url = "http://127.0.0.1:12500/fhir/Patient"
+[test.expect]
+status = 401
+body_not_contains = "Chalmers"
+
+[[test]]
+name = "Wrong credentials are rejected with 401"
+[test.request]
+url = "http://127.0.0.1:12500/fhir/Patient"
+basic_auth = "wrong_user:wrong_pass"
+[test.expect]
+status = 401
+body_not_contains = "Chalmers"
+
+# ------------------------------------------------------------------------
+# Proxied FHIR interactions. Each body can only come from the stand-in:
+# the seed Patient "Chalmers", the searchset Bundle, the OperationOutcome
+# and the server-assigned id "standin-1".
+# ------------------------------------------------------------------------
+
+[[test]]
+name = "Search returns the stand-in's searchset Bundle"
+[test.request]
+url = "http://127.0.0.1:12500/fhir/Patient"
 basic_auth = "test_user:test_password"
 [test.expect]
 status = 200
+body_matches = '"type":\s*"searchset"'
+json_pointer = "/entry/0/resource/name/0/family"
+body_contains = "seed-patient"
 
 [[test]]
-name = "POST FHIR Patient resource returns 200 or 201"
+name = "Read returns the seeded Patient"
 [test.request]
-url = "http://127.0.0.1:8081/fhir/Patient"
+url = "http://127.0.0.1:12500/fhir/Patient/seed-patient"
+basic_auth = "test_user:test_password"
+[test.expect]
+status = 200
+body_matches = '"family":\s*"Chalmers"'
+json_pointer = "/birthDate"
+
+[[test]]
+name = "Read of an unknown Patient passes the 404 OperationOutcome through"
+[test.request]
+url = "http://127.0.0.1:12500/fhir/Patient/does-not-exist"
+basic_auth = "test_user:test_password"
+[test.expect]
+status = 404
+body_matches = '"resourceType":\s*"OperationOutcome"'
+json_pointer = "/issue/0/diagnostics"
+
+[[test]]
+name = "Create returns 201 with the id and meta the stand-in assigned"
+[test.request]
+url = "http://127.0.0.1:12500/fhir/Patient"
 method = "POST"
 basic_auth = "test_user:test_password"
-body = '{"resourceType":"Patient","id":"example","name":[{"family":"Smith","given":["John"]}]}'
+body = '{"resourceType":"Patient","name":[{"family":"Smith","given":["John"]}]}'
 [test.request.headers]
-"Content-Type" = "application/json"
+"Content-Type" = "application/fhir+json"
 [test.expect]
-status = [200, 201]
+status = 201
+body_matches = '"id":\s*"standin-1"'
+json_pointer = "/meta/versionId"
+body_contains = "Smith"
 
-[[test]]
-name = "Wrong credentials return 401 or 403"
-[test.request]
-url = "http://127.0.0.1:8081/fhir/Patient"
-basic_auth = "wrong_user:wrong_pass"
-[test.expect]
-status = [401, 403]
+[hooks]
+tests = "hooks/tests.sh"

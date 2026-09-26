@@ -1,0 +1,73 @@
+title = "SOAP to JSON"
+
+# backend.py stands in for the REST service behind Harmony. It serves 13888
+# (inside this example's 13800-13899 port_block), answers with a JSON echo
+# of what it received, and logs every request in tmp/backend-requests.log.
+# config.toml targets it directly, so the test runs the committed config.
+[[service]]
+name = "backend"
+# -u keeps stdout unbuffered so the service log is complete on failure.
+command = ["python3", "-u", "backend.py", "13888", "tmp/backend-requests.log"]
+
+[service.readiness]
+http = "http://127.0.0.1:13888/health"
+timeout_secs = 15
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:13800"
+timeout_secs = 30
+
+# ------------------------------------------------------------------------
+# Requests without a usable bearer token. jwt_auth answers 401 before the
+# transform runs, so none of these may reach the backend. hooks/tests.sh
+# checks the backend log for that.
+#
+# The signed-token cases (valid, bad signature, expired, wrong audience,
+# wrong issuer, HS256) need the RSA key hooks/setup.sh generates for this
+# run, so they are in hooks/tests.sh.
+# ------------------------------------------------------------------------
+
+[[test]]
+name = "SOAP order without an Authorization header is rejected with 401"
+[test.request]
+url = "http://127.0.0.1:13800/soap"
+method = "POST"
+body = '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><customerId>CUST-1</customerId></soap:Body></soap:Envelope>'
+[test.request.headers]
+"Content-Type" = "application/xml"
+[test.expect]
+status = 401
+body_not_contains = "soap-to-json-backend"
+
+[[test]]
+name = "SOAP order with a Basic Authorization header is rejected with 401"
+[test.request]
+url = "http://127.0.0.1:13800/soap"
+method = "POST"
+body = '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><customerId>CUST-1</customerId></soap:Body></soap:Envelope>'
+basic_auth = "soap-client:password"
+[test.request.headers]
+"Content-Type" = "application/xml"
+[test.expect]
+status = 401
+body_not_contains = "soap-to-json-backend"
+
+[[test]]
+name = "SOAP order with a bearer value that is not a JWT is rejected with 401"
+[test.request]
+url = "http://127.0.0.1:13800/soap"
+method = "POST"
+body = '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><customerId>CUST-1</customerId></soap:Body></soap:Envelope>'
+[test.request.headers]
+"Content-Type" = "application/xml"
+"Authorization" = "Bearer not-a-jwt"
+[test.expect]
+status = 401
+body_not_contains = "soap-to-json-backend"
+
+[hooks]
+setup = "hooks/setup.sh"
+tests = "hooks/tests.sh"

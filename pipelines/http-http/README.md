@@ -54,7 +54,7 @@ connection.protocol = "http"
 
 ### Network
 - **Bind Address**: 127.0.0.1 (localhost)
-- **Port**: 8080
+- **Port**: 12380
 - **Endpoint**: `/` (all paths)
 
 ### Middleware Chain
@@ -69,13 +69,13 @@ connection.protocol = "http"
 
 ### Backend
 
-The pipeline proxies to an HTTP service at `127.0.0.1:8888`. Update the `[targets.local_server]` section to point to your actual backend.
+The pipeline proxies to an HTTP service at `127.0.0.1:12388`. Update the `[targets.local_server]` section to point to your actual backend.
 
 ## Example Request
 
 ```bash
 # Make a test request (from internal network)
-curl http://127.0.0.1:8080/api/v1/data
+curl http://127.0.0.1:12380/api/v1/data
 ```
 
 ## Security Features

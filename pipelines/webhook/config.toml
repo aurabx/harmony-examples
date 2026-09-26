@@ -22,7 +22,8 @@ interface = "eth0"
 
 [network.default.http]
 bind_address = "0.0.0.0"
-bind_port = 8080
+# Sits inside the webhook port_block (12000-12099 in pipelines.json).
+bind_port = 12080
 
 [storage]
 backend = "filesystem"

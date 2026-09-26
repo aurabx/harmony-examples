@@ -1,0 +1,109 @@
+title = "UCP Checkout"
+
+# commerce-server.py is the local commerce backend stand-in. It serves its
+# own non-UCP API on 13988 (inside this example's 13900-13999 port_block)
+# and logs every API request as a REQUEST line in tmp/commerce-server.log.
+# config.toml targets it directly, so the test runs the committed config.
+# It assigns sequential cart ids, so the cart created below is cart_1.
+#
+# The [[test]] cases check what the client gets back: UCP-shaped JSON with
+# no backend key (cart_id, state, items, pricing, customer, warehouse_id,
+# *_cents). hooks/tests.sh then runs the whole session flow
+# (create -> get -> update -> complete) with the session id taken from the
+# create response, and checks the exact backend-shaped request the
+# stand-in received for every forwarded case.
+[[service]]
+name = "commerce-server"
+# -u keeps stdout unbuffered so the log is complete when the hook reads it.
+command = ["python3", "-u", "commerce-server.py", "13988"]
+
+[service.readiness]
+http = "http://127.0.0.1:13988/health"
+timeout_secs = 15
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+# A TCP probe sends no HTTP request, so it never reaches the stand-in and
+# the hook's request log stays exact.
+tcp = "127.0.0.1:13900"
+timeout_secs = 30
+
+# ------------------------------------------------------------------------
+# Forwarded requests. Each response is produced by a response transform
+# from the stand-in's answer.
+# ------------------------------------------------------------------------
+
+[[test]]
+name = "Profile is built from the backend merchant record"
+[test.request]
+url = "http://127.0.0.1:13900/.well-known/ucp/profile"
+[test.expect]
+status = 200
+body_contains = '"business":{"id":"harmony-demo-merchant","name":"Harmony Demo Store","website":"https://example.com"}'
+body_matches = '"capabilities":\[\{"name":"dev\.ucp\.shopping\.checkout"'
+json_pointer = "/ucp/services/dev.ucp.shopping/rest/endpoint"
+body_not_contains = '"display_name"'
+
+[[test]]
+name = "Create answers with a UCP checkout session for the new backend cart"
+[test.request]
+url = "http://127.0.0.1:13900/v1/checkout/sessions"
+method = "POST"
+body = '{"line_items":[{"id":"li_1","item":{"id":"item_monos_carryon","title":"Monos Carry-On Pro suitcase","price":26550},"quantity":1}],"buyer":{"email":"e.beckett@example.com","first_name":"Elisa","last_name":"Beckett"}}'
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+status = 201
+body_contains = '"id":"cart_1","status":"ready_for_complete"'
+body_matches = '"totals":\[\{"amount":26550,"type":"subtotal"\},\{"amount":2655,"type":"tax"\},\{"amount":995,"type":"fulfillment"\},\{"amount":30200,"type":"total"\}\]'
+json_pointer = "/payment/handlers/1/name"
+body_not_contains = "_cents"
+
+[[test]]
+name = "Unknown session answers the backend 404 as a UCP error message"
+[test.request]
+url = "http://127.0.0.1:13900/v1/checkout/sessions/cart_404"
+[test.expect]
+status = 404
+body_contains = '"messages":[{"type":"error","code":"cart_not_found","content":"cart cart_404 does not exist"}]'
+body_not_contains = '"error":{'
+
+# ------------------------------------------------------------------------
+# Refused methods. Each route's method policy answers 405 before the
+# request is translated or forwarded. hooks/tests.sh checks the stand-in
+# never saw these and the Harmony log names each denying rule.
+# ------------------------------------------------------------------------
+
+[[test]]
+name = "DELETE on a session is refused by the method policy with 405"
+[test.request]
+url = "http://127.0.0.1:13900/v1/checkout/sessions/cart_1"
+method = "DELETE"
+[test.expect]
+status = 405
+body_not_contains = "cart_1"
+
+[[test]]
+name = "POST on a session item is refused by the method policy with 405"
+[test.request]
+url = "http://127.0.0.1:13900/v1/checkout/sessions/cart_1"
+method = "POST"
+body = '{"line_items":[]}'
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+status = 405
+body_not_contains = "cart_1"
+
+[[test]]
+name = "GET on the complete route is refused by the method policy with 405"
+[test.request]
+url = "http://127.0.0.1:13900/v1/checkout/sessions/cart_1/complete"
+[test.expect]
+status = 405
+body_not_contains = "cart_1"
+
+[hooks]
+tests = "hooks/tests.sh"

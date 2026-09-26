@@ -9,7 +9,7 @@ description = "DICOM SCP endpoint that packages received images into JMIX envelo
 networks = ["dicom_net"]
 endpoints = ["dicom_receiver"]
 middleware = [
-    "jmix_builder",
+    "dimse_to_jmix",
 ]
 backends = ["jmix_upstream"]
 
@@ -35,15 +35,18 @@ enable_get = false
 
 # ------------------------
 # Middleware
-# jmix_builder packages received DICOM files into JMIX envelopes
+# dimse_to_jmix aggregates C-STORE instances by StudyInstanceUID and, after
+# an idle timer expires, packages the study into a JMIX envelope forwarded
+# to the upstream backend.
 #-------------------------
-[middleware.jmix_builder]
-type = "jmix_builder"
+[middleware.dimse_to_jmix]
+type = "dimse_to_jmix"
 
-[middleware.jmix_builder.options]
-# Skip SHA256 hash computation for faster processing
+[middleware.dimse_to_jmix.options]
+idle_ms = 3000
+sweep_interval_ms = 250
+upstream_path = "/api/jmix"
 skip_hashing = true
-# Include file listing in manifest
 skip_listing = false
 
 # ------------------------
@@ -67,11 +70,15 @@ path_prefix = "/api"
 # Provides HTTP access to query locally cached envelopes
 # ========================
 
+# Serves locally cached JMIX envelopes indexed by StudyInstanceUID via the
+# redb index under <storage>/jmix-store. The dimse_to_jmix middleware in the
+# ingest pipeline writes and indexes packages there; jmix_serve reads them
+# back and marks the response for the jmix service to stream the ZIP.
 [pipelines.jmix_query]
 description = "HTTP endpoint for querying locally cached JMIX envelopes"
 networks = ["http_net"]
 endpoints = ["jmix_http"]
-middleware = ["passthru"]
+middleware = ["jmix_serve"]
 backends = []
 
 [endpoints.jmix_http]
@@ -80,5 +87,13 @@ service = "jmix"
 [endpoints.jmix_http.options]
 path_prefix = "/jmix"
 
-[middleware.passthru]
-type = "passthru"
+# jmix_builder middleware in "serve from local store" mode: on a
+# GET /api/jmix?studyInstanceUid=... it looks the UID up in the redb index,
+# and if a package exists it sets jmix_zip_ready + skip_backends so the
+# service streams the stored ZIP. No backends are needed for this pipeline.
+[middleware.jmix_serve]
+type = "jmix_builder"
+
+[middleware.jmix_serve.options]
+skip_hashing = true
+skip_listing = false

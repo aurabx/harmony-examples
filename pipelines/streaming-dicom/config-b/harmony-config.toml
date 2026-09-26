@@ -1,9 +1,14 @@
 schema_version = "1.2.0"
 
-# Harmony B: HTTP streaming endpoint in front of NightOwl.
+# Harmony B: HTTP receiver in front of Orthanc.
 #
-#   getscu --C-GET-->   Harmony A --HTTP POST--> Harmony B --C-GET-->     NightOwl
-#   getscu <--C-STORE-- Harmony A <--NDJSON----  Harmony B <--instances-- NightOwl
+# One HTTP listener on port 18020 accepts /find, /get and /store from Harmony A,
+# multiplexed by path prefix. Each endpoint issues the matching DIMSE call
+# against the local Orthanc container.
+#
+#   Harmony A --HTTP /find-->  Harmony B:18020 --C-FIND-->  Orthanc:18043
+#   Harmony A --HTTP /get-->   Harmony B:18020 --C-GET-->   Orthanc:18043
+#   Harmony A --HTTP /store--> Harmony B:18020 --C-STORE--> Orthanc:18043
 
 [proxy]
 id = "harmony-b"
@@ -23,11 +28,11 @@ network = "management"
 
 [network.http_network]
 enable_wireguard = false
-interface = "wg0"  # Unused while WireGuard is off, but the validator rejects an empty value.
+interface = "wg0"
 
 [network.http_network.http]
 bind_address = "127.0.0.1"
-bind_port = 18080
+bind_port = 18020
 
 [network.management]
 enable_wireguard = false
@@ -35,10 +40,19 @@ interface = "wg0"
 
 [network.management.http]
 bind_address = "127.0.0.1"
-bind_port = 19092
+bind_port = 18021
+
+[services.http]
+module = ""
 
 [services.http_streaming]
 module = ""
 
+[services.dicom_scu]
+module = ""
+
 [services.dicom_scu_streaming]
+module = ""
+
+[services.dicom_scu_store_streaming]
 module = ""

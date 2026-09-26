@@ -58,20 +58,18 @@ AI Agent (MCP Client)
 
 ## How to Run
 
-### Quick Demo (Recommended)
+### Quick Test (Recommended)
 
-Run the interactive demo script which starts both Harmony and a mock backend:
+Run the example with htest from the harmony-examples root:
 
 ```bash
-cd pipelines/mcp-to-http
-./demo.sh
+htest --examples-dir . run mcp-to-http
 ```
 
-The demo will:
-- Start a mock HTTP backend on port 8081
-- Start Harmony MCP bridge on port 8090
-- Run test requests showing MCP to HTTP transformation
-- Display results and logs
+htest will:
+- Start an echo mock backend on port 11481
+- Start the Harmony MCP bridge on port 11490
+- Send `tools/call` requests and check that the backend received the transformed body
 
 ### Manual Start
 
@@ -140,10 +138,24 @@ curl -X POST http://127.0.0.1:8090/mcp \
 
 ## Transform
 
-The JOLT transform (`transforms/mcp-to-http/mcp_to_http.json`) maps MCP fields to HTTP API format:
-- Extracts `method`, `params`, and `id` from MCP request
-- Transforms nested `params.arguments` into HTTP request parameters
-- Preserves `jsonrpc` version for response formatting
+The JOLT transform (`transforms/mcp_to_http.json`) maps MCP fields to HTTP API format:
+- Moves the tool name from `params.name` to `tool`
+- Moves `params.arguments` to `parameters`, the HTTP request parameters
+- Keeps `jsonrpc`, `id` and `method` for response formatting
+
+The request in [MCP Request Format](#mcp-request-format) reaches the backend as:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "request-001",
+  "method": "tools/call",
+  "tool": "get_user",
+  "parameters": {
+    "user_id": "12345"
+  }
+}
+```
 
 ## Security Considerations
 
@@ -157,7 +169,7 @@ The JOLT transform (`transforms/mcp-to-http/mcp_to_http.json`) maps MCP fields t
 - `config.toml` - Main proxy configuration
 - `pipelines/mcp-to-http.toml` - Pipeline definition
 - `transforms/mcp_to_http.json` - JOLT transform specification
-- `demo.sh` - Interactive demo script with mock backend
+- `test.toml` - htest cases with an echo mock backend
 
 
 ## Use Cases

@@ -44,7 +44,7 @@ None - this example has no external dependencies.
 ## Configuration
 
 - **Proxy ID**: `harmony-basic-echo`
-- **HTTP Listener**: `127.0.0.1:8080`
+- **HTTP Listener**: `127.0.0.1:13400`
 - **Endpoint Path**: `/echo`
 - **Log File**: `./tmp/harmony_basic_echo.log`
 - **Storage**: `./tmp`
@@ -56,7 +56,7 @@ None - this example has no external dependencies.
    cargo run -- --config examples/basic-echo/config.toml
    ```
 
-2. The service will start and bind to `127.0.0.1:8080`
+2. The service will start and bind to `127.0.0.1:13400`
 
 ## Testing
 
@@ -64,10 +64,10 @@ Send a simple HTTP request to the echo endpoint:
 
 ```bash
 # Basic GET request
-curl -v http://127.0.0.1:8080/echo
+curl -v http://127.0.0.1:13400/echo
 
 # POST with JSON data
-curl -X POST http://127.0.0.1:8080/echo \
+curl -X POST http://127.0.0.1:13400/echo \
   -H "Content-Type: application/json" \
   -d '{"message": "Hello, Harmony!"}'
 ```

@@ -1,32 +1,32 @@
-# Harmony B: receiver pipeline
+# Harmony B: /get receiver pipeline.
 #
-# Receives an HTTP POST from Harmony A that carries a DIMSE query. The
-# dicom_to_http middleware on Harmony A sets the x-dimse-op and x-query-level
-# headers. DicomScuStreamingBackend runs the query against NightOwl and
-# streams each DICOM instance back to Harmony A as NDJSON.
+# Receives HTTP POST /get from Harmony A carrying the C-GET query (headers
+# x-dimse-op and x-query-level are set by Harmony A's dicom_to_http
+# middleware). Issues C-GET to Orthanc via dicom_scu_streaming and streams
+# each instance back to Harmony A as NDJSON.
 #
-# The NightOwl host, port and AE title must match hooks/common.sh.
+# The Orthanc host, port and AE title must match hooks/common.sh.
 
-[pipelines.receiver]
-description = "HTTP streaming endpoint → dicom_scu_streaming backend against NightOwl"
+[pipelines.get_pipeline]
+description = "HTTP POST /get (NDJSON stream) -> C-GET to Orthanc -> NDJSON stream back"
 networks = ["http_network"]
-endpoints = ["stream_endpoint"]
-backends = ["nightowl"]
+endpoints = ["get_endpoint"]
+backends = ["orthanc_get"]
 middleware = []
 
-[endpoints.stream_endpoint]
+[endpoints.get_endpoint]
 service = "http_streaming"
 
-[endpoints.stream_endpoint.options]
-path_prefix = "/stream"
+[endpoints.get_endpoint.options]
+path_prefix = "/get"
 default_format = "ndjson"
 
-[backends.nightowl]
+[backends.orthanc_get]
 service = "dicom_scu_streaming"
 
-[backends.nightowl.options]
-aet = "NIGHTOWL2"
+[backends.orthanc_get.options]
+aet = "ORTHANC"
 host = "127.0.0.1"
-port = 11112
+port = 18043
 local_aet = "HARMONY_B"
 use_tls = false

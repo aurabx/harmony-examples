@@ -34,23 +34,28 @@ To use this pipeline in your Harmony deployment, follow the [Adding Pipelines gu
 ## What This Example Demonstrates
 
 - Accepting legacy flat JSON via HTTP POST
-- JOLT transformation from legacy format to FHIR R4 Patient
+- JOLT transformation from legacy format to a FHIR R4 Patient
 - Gender code mapping (M/F to male/female)
 - Adding FHIR metadata and coding systems
-- Converting FHIR responses back to legacy format
+- Sending the Patient to the FHIR create endpoint (`POST {base}/Patient`)
+- Converting FHIR responses, including `OperationOutcome` errors, back to legacy format
+- A method policy that only lets `POST` through
 
 ## Prerequisites
 
 - Harmony Proxy installed
-- FHIR server backend (or use the built-in echo service for testing)
+- Python 3 for the local FHIR stand-in (`fhir-server.py`, standard library only)
+
+No network access is needed. The default backend is a local FHIR R4 stand-in. You can point the example at the public HAPI FHIR server instead (see [Using the public HAPI FHIR server](#using-the-public-hapi-fhir-server)).
 
 ## Configuration
 
 ### Network Settings
 
-- **HTTP Listener**: `127.0.0.1:8080`
-- **Endpoint Path**: `/api/patients`
+- **HTTP Listener**: `127.0.0.1:12900`
+- **Endpoint Path**: `/api/patients` (`POST` only; other methods return `405`)
 - **Content-Type**: `application/json`
+- **FHIR backend**: `http://127.0.0.1:12988/baseR4` (local stand-in, target `fhir_server`)
 
 ### Pipeline Flow
 
@@ -74,14 +79,20 @@ Legacy System                  Harmony Proxy                    FHIR Server
 
 ## How to Run
 
-1. **Start the proxy**:
+1. **Start the FHIR stand-in** from this directory:
+   ```bash
+   python3 fhir-server.py 12988
+   ```
+   It serves FHIR R4 under `/baseR4` and prints each request it receives.
+
+2. **Start the proxy** in another shell, from this directory:
    ```bash
    harmony-proxy --config config.toml
    ```
 
-2. **Test with a legacy patient request**:
+3. **Send a legacy patient**:
    ```bash
-   curl -X POST http://127.0.0.1:8080/api/patients \
+   curl -X POST http://127.0.0.1:12900/api/patients \
      -H "Content-Type: application/json" \
      -d '{
        "patient_id": "12345",
@@ -103,7 +114,7 @@ Legacy System                  Harmony Proxy                    FHIR Server
      }'
    ```
 
-3. **Expected transformed output** (sent to FHIR server):
+4. **FHIR Patient sent to the FHIR server** (`POST /baseR4/Patient`):
    ```json
    {
      "resourceType": "Patient",
@@ -171,10 +182,39 @@ Legacy System                  Harmony Proxy                    FHIR Server
      ]
    }
    ```
+   Every legacy field is optional. A missing field is left out of the Patient; it does not cause a transform error or a `null` gap in an array.
+
+5. **Legacy response returned to the client** (`201 Created`):
+   ```json
+   {
+     "resource_type": "Patient",
+     "success": true,
+     "version": "1",
+     "last_modified": "2026-09-24T01:15:07Z",
+     "patient_id": "standin-1",
+     "identifiers": ["MRN-001234", "123-45-6789"],
+     "api_version": "1.0"
+   }
+   ```
+   `patient_id` is the id the FHIR server assigned. If the FHIR server rejects the Patient, the client gets the server's status code and the `OperationOutcome` as legacy errors:
+   ```json
+   {
+     "resource_type": "OperationOutcome",
+     "success": false,
+     "errors": [{"level": "error", "code": "code-invalid", "message": "..."}],
+     "api_version": "1.0"
+   }
+   ```
+
+### Automated tests
+
+`htest run legacy-to-fhir` starts the stand-in and Harmony, then runs the cases in `test.toml`. `hooks/tests.sh` reads the stand-in's request log. It checks that each FHIR Patient the stand-in received matches exactly, with no legacy keys left over. It also checks that Harmony logged no JOLT transform failures.
 
 ## Data Mapping
 
 ### Legacy to FHIR Field Mapping
+
+Legacy fields use `snake_case`. Aliases are listed after the main name.
 
 | Legacy Field | FHIR Path |
 |--------------|-----------|
@@ -182,16 +222,18 @@ Legacy System                  Harmony Proxy                    FHIR Server
 | `first_name` | `name[0].given[0]` |
 | `middle_name` | `name[0].given[1]` |
 | `last_name` | `name[0].family` |
-| `dob` or `date_of_birth` | `birthDate` |
-| `gender` or `sex` | `gender` (mapped) |
-| `mrn` | `identifier[0].value` |
-| `ssn` | `identifier[1].value` |
-| `phone` | `telecom[0].value` |
-| `email` | `telecom[1].value` |
-| `address_line1` | `address[0].line[0]` |
+| `dob`, `date_of_birth`, `birth_date` | `birthDate` |
+| `gender`, `sex` | `gender` (mapped) |
+| `mrn`, `medical_record_number` | `identifier[]` with system `http://hospital.org/mrn`, type `MR` |
+| `ssn` | `identifier[]` with system `http://hl7.org/fhir/sid/us-ssn`, type `SS` |
+| `phone`, `phone_number` | `telecom[]` with system `phone` |
+| `email`, `email_address` | `telecom[]` with system `email` |
+| `address_line1`, `street` | `address[0].line[0]` |
+| `address_line2` | `address[0].line[1]` |
 | `city` | `address[0].city` |
 | `state` | `address[0].state` |
-| `zip` or `zip_code` | `address[0].postalCode` |
+| `zip`, `zip_code`, `postal_code` | `address[0].postalCode` |
+| `country` | `address[0].country` |
 
 ### Gender Code Mapping
 
@@ -199,70 +241,80 @@ Legacy System                  Harmony Proxy                    FHIR Server
 |--------------|------------|
 | `M` or `m` | `male` |
 | `F` or `f` | `female` |
-| Other | Passed through |
+| Other | Passed through unchanged |
+
+A passed-through value that is not a FHIR gender code (`male`, `female`, `other`, `unknown`) is rejected by the FHIR server. The client gets the error in legacy format.
+
+### FHIR to Legacy Response Mapping
+
+| FHIR Path | Legacy Field |
+|-----------|--------------|
+| `id` | `patient_id` |
+| `resourceType` | `resource_type` |
+| `meta.versionId` | `version` |
+| `meta.lastUpdated` | `last_modified` |
+| `identifier[].value` | `identifiers[]` |
+| `issue[].severity`, `code`, `diagnostics` | `errors[].level`, `code`, `message` |
+| (`resourceType` is not `OperationOutcome`) | `success: true` |
+| (`resourceType` is `OperationOutcome`) | `success: false` |
 
 ## Files
 
-- `config.toml` - Main proxy configuration
-- `pipelines/legacy-to-fhir.toml` - Pipeline definition
+- `config.toml` - Main proxy configuration and the FHIR server target
+- `pipelines/legacy-to-fhir.toml` - Pipeline definition, middleware and the POST-only policy
 - `transforms/legacy-to-fhir-patient.json` - Legacy to FHIR JOLT spec
 - `transforms/fhir-response-to-legacy.json` - FHIR to legacy response spec
+- `fhir-server.py` - Local FHIR R4 stand-in used as the default backend
+- `test.toml`, `hooks/tests.sh` - htest cases and request-log checks
 - `README.md` - This documentation
 
 ## Extending the Example
 
 ### Supporting Multiple Field Names
 
-The transform already supports common field name variations:
+List aliases in the shift key, separated by `|`:
 
 ```json
-{
-  "dob": "data.birthDate",
-  "date_of_birth": "data.birthDate"
-}
+"dob|date_of_birth|birth_date": "pt.birthDate"
 ```
 
 Add more aliases as needed for your legacy system.
 
 ### Adding More Identifiers
 
-Extend the identifier mapping for additional ID types:
+Stage each identifier kind under its own key in `ident`, and put its system URL in `consts`. The last shift collects every `ident` entry into `identifier[]`:
 
 ```json
-{
-  "drivers_license": "data.identifier[2].value"
+"drivers_license": {
+  "@": "ident.dl.value",
+  "@(2,consts.dl_system)": "ident.dl.system"
 }
 ```
 
-And add the corresponding default structure.
+harmony-jolt `#` literals cannot contain dots, so URLs go in `consts` and are read with `@(2,consts.name)`.
 
-### Production FHIR Server
+### Using the public HAPI FHIR server
 
-Update `config.toml` to point to your FHIR server:
+To send patients to the public HAPI FHIR R4 test server, change the target in `config.toml`:
 
 ```toml
 [targets.fhir_server]
-connection.host = "fhir.yourcompany.com"
+connection.host = "hapi.fhir.org"
 connection.port = 443
 connection.protocol = "https"
-connection.base_path = "/fhir/R4"
+connection.base_path = "/baseR4"
+timeout_secs = 60
 ```
 
-Then update the pipeline to use the real backend:
-
-```toml
-[backends.fhir_backend]
-service = "http"
-target_ref = "fhir_server"
-```
+You do not need to start `fhir-server.py`. HAPI is a public server: do not send real patient data to it. For your own FHIR server, set the host, port and `base_path` the same way. The htest suite always uses the local stand-in.
 
 ## Troubleshooting
 
 ### Transform Errors
 
-Check Harmony logs for JOLT transformation issues:
+Both transforms use `fail_on_error = false`. A failing spec does not fail the request. Harmony logs a `JOLT transform failed` warning and sends the untransformed body on. Check the Harmony log for these warnings:
 ```bash
-tail -f tmp/harmony_legacy_to_fhir.log
+grep "JOLT transform failed" tmp/harmony_legacy_to_fhir.log
 ```
 
 ### Gender Mapping Issues

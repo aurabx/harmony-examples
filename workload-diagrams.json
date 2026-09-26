@@ -1,7 +1,7 @@
 {
   "basic-echo": {
     "sources": [
-      { "label": "HTTP Clients", "subLabel": "localhost:8080", "status": "active" }
+      { "label": "HTTP Clients", "subLabel": "localhost:13400", "status": "active" }
     ],
     "harmony": {
       "frontend": { "label": "HTTP Listener", "subLabel": "/echo", "status": "active" },
@@ -335,34 +335,34 @@
     "harmony": {
       "frontend": {
         "label": "HTTP Listener",
-        "subLabel": "0.0.0.0:8085 /.well-known/ucp/profile + /v1/checkout/sessions",
+        "subLabel": "127.0.0.1:13900 /.well-known/ucp/profile + /v1/checkout/sessions",
         "status": "active"
       },
       "middlewares": [
         {
-          "label": "Profile Transform",
-          "subLabel": "profile_response (GET /.well-known/ucp/profile)",
+          "label": "Method Policies",
+          "subLabel": "One allow list per route (405 otherwise)",
           "status": "active"
         },
         {
-          "label": "UCP → Mock Cart",
-          "subLabel": "ucp_to_backend (POST/PATCH /v1/checkout/sessions)",
+          "label": "UCP → Backend",
+          "subLabel": "Request transforms set the backend path and body",
           "status": "active"
         },
         {
-          "label": "Mock Cart → UCP",
-          "subLabel": "backend_to_ucp (response mapping)",
+          "label": "Backend → UCP",
+          "subLabel": "merchant_to_ucp_profile, cart_to_ucp_session",
           "status": "active"
         }
       ],
       "backend": {
-        "label": "Mock Commerce Backend",
-        "subLabel": "echo service (commerce_backend)",
+        "label": "Commerce Backend",
+        "subLabel": "http service (commerce_api → 127.0.0.1:13988)",
         "status": "active"
       }
     },
     "targets": [
-      { "label": "UCP Checkout Sessions", "subLabel": "Profiles, carts, orders", "status": "active" }
+      { "label": "Commerce System", "subLabel": "Merchant, carts, orders (commerce-server.py)", "status": "active" }
     ]
   },
   "dicom-to-jmix": {

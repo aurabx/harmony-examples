@@ -1,0 +1,30 @@
+# Harmony B: /store receiver pipeline.
+#
+# Receives HTTP POST /store from Harmony A as an NDJSON stream carrying one
+# base64-encoded DICOM instance per line (produced by Harmony A's
+# dicom_to_http middleware). Issues one C-STORE per instance to Orthanc via
+# dicom_scu_streaming.
+
+[pipelines.store_pipeline]
+description = "HTTP POST /store (NDJSON stream) -> C-STORE each instance to Orthanc"
+networks = ["http_network"]
+endpoints = ["store_endpoint"]
+backends = ["orthanc_store"]
+middleware = []
+
+[endpoints.store_endpoint]
+service = "http_streaming"
+
+[endpoints.store_endpoint.options]
+path_prefix = "/store"
+default_format = "ndjson"
+
+[backends.orthanc_store]
+service = "dicom_scu_streaming"
+
+[backends.orthanc_store.options]
+aet = "ORTHANC"
+host = "127.0.0.1"
+port = 18043
+local_aet = "HARMONY_B"
+use_tls = false

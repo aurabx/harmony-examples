@@ -1,5 +1,5 @@
 # FHIR Passthrough Example Configuration
-# Demonstrates FHIR endpoint proxying to a real FHIR server with bearer token authentication
+# Demonstrates FHIR endpoint proxying to a FHIR server with bearer token authentication
 
 [proxy]
 name = "harmony-fhir"
@@ -18,7 +18,7 @@ interface = "wg0"
 
 [network.http_net.http]
 bind_address = "127.0.0.1"
-bind_port = 8081
+bind_port = 12500
 
 # Logging
 [logging]
@@ -69,10 +69,19 @@ token = "abc123"  # Replace with actual bearer token
 # ------------------------
 # Target Definitions
 #-------------------------
-[targets.fire_ly_fhir]
-connection.host = "server.fire.ly"
-connection.protocol = "https"
+# The default target is the local FHIR stand-in (fhir-server.py), which
+# serves FHIR R4 under /r4 on port 12588. Start it before Harmony:
+#   python3 fhir-server.py 12588
+# To use the public Firely test server instead, replace the connection
+# with:
+#   connection.host = "server.fire.ly"
+#   connection.protocol = "https"
+#   connection.base_path = "/r4"
+[targets.fhir_server]
+connection.host = "127.0.0.1"
+connection.port = 12588
+connection.protocol = "http"
 connection.base_path = "/r4"
-authentication = "authentications.fhir_bearer"
+authentication = "fhir_bearer"
 timeout_secs = 60
 

@@ -23,8 +23,10 @@ fail_on_error = false
 type = "webhook"
 authentication = "hook_basic"
 [middleware.webhook_notify.options]
-# Default endpoint for demo; adjust to your receiver
-endpoint = "http://127.0.0.1:9001/hook"
+# Default endpoint for demo; adjust to your receiver. Port sits inside the
+# webhook port_block (12000-12099 in pipelines.json) and matches the mock
+# service in test.toml.
+endpoint = "http://127.0.0.1:12001/hook"
 # Send on both request and response
 apply = "both"
 # Optional: keep short; calls are fire-and-forget

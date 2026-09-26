@@ -32,7 +32,13 @@ module = ""
 #-------------------------
 [middleware.jwt_auth]
 type = "jwt_auth"
-# RS256 (recommended for production)
+
+# jwt_auth reads its settings from the options sub-table. Keys placed
+# directly under [middleware.jwt_auth] are ignored.
+[middleware.jwt_auth.options]
+# RS256 (recommended for production). The path is relative to the directory
+# Harmony is started from. For the htest run, hooks/setup.sh writes a fresh
+# key pair to tmp/ before Harmony starts.
 public_key_path = "./tmp/jwt_public.pem"
 issuer = "https://auth.example.com/"
 audience = "soap-api"
@@ -57,7 +63,7 @@ leeway_secs = 60
 # Validate JWT expiration (default: true)
 # validate_expiry = true
 
-# For development/testing with HS256, uncomment:
+# For development/testing with HS256, replace public_key_path with:
 # use_hs256 = true
 # hs256_secret = "your-secret-key-here"
 

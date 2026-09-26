@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body>
+    <customerId>CUST-67890</customerId>
+    <customerName>Jane Roe</customerName>
+    <orderDetails>
+      <orderId>ORD-24680</orderId>
+      <orderDate>2025-11-19</orderDate>
+      <items>
+        <item>
+          <productId>PROD-001</productId>
+          <productName>Widget</productName>
+          <quantity>2</quantity>
+          <price>29.99</price>
+        </item>
+        <item>
+          <productId>PROD-002</productId>
+          <productName>Gadget</productName>
+          <quantity>1</quantity>
+          <price>15.50</price>
+        </item>
+      </items>
+      <totalAmount>75.48</totalAmount>
+    </orderDetails>
+    <shippingAddress>
+      <street>9 Harbour Rd</street>
+      <city>Portland</city>
+      <state>OR</state>
+      <zipCode>97201</zipCode>
+      <country>USA</country>
+    </shippingAddress>
+  </soap:Body>
+</soap:Envelope>

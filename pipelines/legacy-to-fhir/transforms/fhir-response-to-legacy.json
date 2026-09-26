@@ -1,11 +1,30 @@
 [
   {
-    "comment": "Transform FHIR response to legacy JSON format",
+    "comment": "Harmony calls this spec with {\"data\": <FHIR response body>, \"context\": {...}} and returns the output's data field to the client. harmony-jolt shift literals (#value) are strings, so the boolean success values are staged here and placed by the shift.",
+    "operation": "default",
+    "spec": {
+      "consts": {
+        "succeeded": true,
+        "failed": false
+      }
+    }
+  },
+  {
+    "comment": "Map the FHIR response to the legacy format. A Patient becomes patient_id, version, last_modified and identifiers. An OperationOutcome becomes errors with success false.",
     "operation": "shift",
     "spec": {
       "data": {
         "id": "data.patient_id",
-        "resourceType": "data.resource_type",
+        "resourceType": {
+          "OperationOutcome": {
+            "$": "data.resource_type",
+            "@(3,consts.failed)": "data.success"
+          },
+          "*": {
+            "$": "data.resource_type",
+            "@(3,consts.succeeded)": "data.success"
+          }
+        },
         "meta": {
           "versionId": "data.version",
           "lastUpdated": "data.last_modified"
@@ -26,11 +45,10 @@
     }
   },
   {
-    "comment": "Add legacy response structure",
+    "comment": "Add the legacy API version.",
     "operation": "default",
     "spec": {
       "data": {
-        "success": true,
         "api_version": "1.0"
       }
     }

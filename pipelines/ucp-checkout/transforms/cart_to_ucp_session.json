@@ -1,0 +1,141 @@
+[
+  {
+    "comment": "Harmony calls this spec with {\"data\": <commerce backend response>, \"context\": {...}} and returns the output's data field to the client. Shift literals (#value) cannot contain dots, so the UCP payment handler names are staged here and read by the shift.",
+    "operation": "default",
+    "spec": {
+      "consts": {
+        "google_pay": "com.google.pay",
+        "shop_pay": "dev.shopify.shop_pay",
+        "no_suffix": ""
+      }
+    }
+  },
+  {
+    "comment": "Map a backend cart to a UCP checkout session. cart_id becomes id. state OPEN becomes ready_for_complete (with a complete link) and ORDERED becomes completed. items, pricing and customer become line_items, totals and buyer. Each payment provider becomes a payment handler. A closed cart's order becomes order. A backend error becomes a UCP error message. Every other backend key (warehouse_id, revision, payment_status, gateway_token, billing_addr, timestamps) is dropped.",
+    "operation": "shift",
+    "spec": {
+      "data": {
+        "cart_id": {
+          "@": [
+            "data.id",
+            "links.self.id"
+          ],
+          "@(2,consts.no_suffix)": "links.self.suffix"
+        },
+        "state": {
+          "OPEN": {
+            "#ready_for_complete": "data.status",
+            "@(2,cart_id)": "links.complete.id",
+            "#/complete": "links.complete.suffix"
+          },
+          "ORDERED": {
+            "#completed": "data.status"
+          }
+        },
+        "currency_code": "data.currency",
+        "customer": {
+          "email": "data.buyer.email",
+          "fname": "data.buyer.first_name",
+          "lname": "data.buyer.last_name"
+        },
+        "items": {
+          "*": {
+            "line_ref": "data.line_items[&1].id",
+            "sku": "data.line_items[&1].item.id",
+            "title": "data.line_items[&1].item.title",
+            "unit_price": "data.line_items[&1].item.price",
+            "qty": "data.line_items[&1].quantity",
+            "line_total": {
+              "@": "data.line_items[&2].totals[0].amount",
+              "#subtotal": "data.line_items[&2].totals[0].type"
+            }
+          }
+        },
+        "pricing": {
+          "subtotal_cents": {
+            "@": "data.totals[0].amount",
+            "#subtotal": "data.totals[0].type"
+          },
+          "tax_cents": {
+            "@": "data.totals[1].amount",
+            "#tax": "data.totals[1].type"
+          },
+          "shipping_cents": {
+            "@": "data.totals[2].amount",
+            "#fulfillment": "data.totals[2].type"
+          },
+          "total_cents": {
+            "@": "data.totals[3].amount",
+            "#total": "data.totals[3].type"
+          }
+        },
+        "payment_providers": {
+          "*": {
+            "code": {
+              "@": "data.payment.handlers[&2].id",
+              "#2026-01-11": "data.payment.handlers[&2].version",
+              "google_pay|shop_pay": {
+                "@(5,consts.&)": "data.payment.handlers[&3].name"
+              }
+            },
+            "merchant_ref": "data.payment.handlers[&1].config.merchant_id"
+          }
+        },
+        "order": {
+          "order_id": "data.order.id",
+          "order_number": "data.order.confirmation_number",
+          "order_status": "data.order.status",
+          "placed_at": "data.order.created_at"
+        },
+        "error": {
+          "#error": "data.messages[0].type",
+          "code": "data.messages[0].code",
+          "message": "data.messages[0].content"
+        }
+      }
+    }
+  },
+  {
+    "comment": "Turn the staged cart ids into session URLs. The wildcard visits only the links that exist.",
+    "operation": "modify-overwrite-beta",
+    "spec": {
+      "links": {
+        "*": {
+          "url": "=concat('/v1/checkout/sessions/',@(1,id),@(1,suffix))"
+        }
+      }
+    }
+  },
+  {
+    "comment": "Collect the links into the UCP links array.",
+    "operation": "shift",
+    "spec": {
+      "data": "data",
+      "links": {
+        "self": {
+          "url": {
+            "@": "data.links[0].url",
+            "#self": "data.links[0].type"
+          }
+        },
+        "complete": {
+          "url": {
+            "@": "data.links[1].url",
+            "#complete": "data.links[1].type"
+          }
+        }
+      }
+    }
+  },
+  {
+    "comment": "Add the UCP version.",
+    "operation": "default",
+    "spec": {
+      "data": {
+        "ucp": {
+          "version": "2026-01-11"
+        }
+      }
+    }
+  }
+]

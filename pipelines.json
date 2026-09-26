@@ -27,7 +27,8 @@
     "directory": "basic-echo",
     "file": "basic-echo/pipelines/basic-echo.toml",
     "type": "pipeline",
-    "hidden": true
+    "hidden": true,
+    "port_block": { "start": 13400, "end": 13499 }
   },
   "http-external": {
     "name": "External API Gateway",
@@ -57,7 +58,8 @@
     "directory": "http-external",
     "file": "http-external/pipelines/http-external.toml",
     "type": "pipeline",
-    "featured": true
+    "featured": true,
+    "port_block": { "start": 13600, "end": 13699 }
   },
   "http-internal": {
     "name": "Internal API Gateway",
@@ -87,7 +89,8 @@
     "directory": "http-internal",
     "file": "http-internal/pipelines/http-internal.toml",
     "type": "pipeline",
-    "featured": true
+    "featured": true,
+    "port_block": { "start": 13700, "end": 13799 }
   },
   "http-http": {
     "name": "HTTP to HTTP",
@@ -108,7 +111,8 @@
     ],
     "directory": "http-http",
     "file": "http-http/pipelines/http-http.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 12300, "end": 12399 }
   },
   "http3-backend": {
     "name": "HTTP to HTTP/3 Backend",
@@ -171,7 +175,8 @@
     "directory": "http3-listener",
     "file": "http3-listener/pipelines/http3-listener.toml",
     "type": "pipeline",
-    "since": "0.11"
+    "since": "0.11",
+    "port_block": { "start": 12800, "end": 12899 }
   },
   "dicom-cstore-to-filesystem": {
     "name": "DICOM C-STORE to Filesystem",
@@ -199,7 +204,8 @@
     ],
     "directory": "cstore-filesystem",
     "file": "cstore-filesystem/pipelines/main.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 11300, "end": 11399 }
   },
   "http-to-dicom": {
     "name": "DICOM Backend",
@@ -231,7 +237,8 @@
     ],
     "directory": "dicom-backend",
     "file": "dicom-backend/pipelines/dicom-backend.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 11200, "end": 11299 }
   },
   "dicom-scp": {
     "name": "DICOM Receiver (SCP)",
@@ -260,7 +267,8 @@
     ],
     "directory": "dicom-scp",
     "file": "dicom-scp/pipelines/dicom-scp.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 11100, "end": 11199 }
   },
   "streaming-dicom": {
     "name": "Streaming DICOM Bridge",
@@ -283,12 +291,13 @@
     ],
     "prerequisites": [
       "DICOM Service",
-      "NightOwl",
+      "Orthanc (via Docker)",
       "DCMTK"
     ],
     "directory": "streaming-dicom",
     "file": "streaming-dicom/config-a/pipelines/sender.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 18000, "end": 18099 }
   },
   "dicomweb-dicom": {
     "name": "DICOMweb to DICOM",
@@ -319,7 +328,8 @@
     ],
     "directory": "dicomweb",
     "file": "dicomweb/pipelines/dicomweb.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 11500, "end": 11599 }
   },
   "fhir": {
     "name": "FHIR Integration",
@@ -349,7 +359,8 @@
     ],
     "directory": "fhir",
     "file": "fhir/pipelines/fhir.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 12500, "end": 12599 }
   },
   "fhir-dicom": {
     "name": "FHIR to DICOM Integration",
@@ -380,7 +391,8 @@
     ],
     "directory": "fhir_dicom",
     "file": "fhir_dicom/pipelines/fhir_imagingstudy.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 11700, "end": 11799 }
   },
   "http-content-type": {
     "name": "Content Type Handling",
@@ -407,7 +419,8 @@
     "prerequisites": [],
     "directory": "content-types",
     "file": "content-types/pipelines/multi-content.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 13200, "end": 13299 }
   },
   "jmix": {
     "name": "JMIX to DICOM",
@@ -438,7 +451,8 @@
     ],
     "directory": "jmix",
     "file": "jmix/pipelines/jmix-performance.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 11600, "end": 11699 }
   },
   "soap-to-json": {
     "name": "SOAP to JSON Bridge",
@@ -471,7 +485,8 @@
     ],
     "directory": "soap-to-json",
     "file": "soap-to-json/pipelines/soap-to-json.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 13800, "end": 13899 }
   },
   "transform": {
     "name": "Data Transformation",
@@ -502,7 +517,8 @@
     ],
     "directory": "transform",
     "file": "transform/pipelines/transform-example.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 13000, "end": 13099 }
   },
   "au-erequesting-http-to-fhir": {
     "name": "AU eRequesting: HTTP to FHIR",
@@ -531,7 +547,11 @@
     ],
     "directory": "au-erequesting",
     "file": "au-erequesting/pipelines/http-to-fhir.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": {
+      "start": 13100,
+      "end": 13199
+    }
   },
   "au-erequesting-fhir-to-http": {
     "name": "AU eRequesting: FHIR to HTTP",
@@ -560,7 +580,11 @@
     ],
     "directory": "au-erequesting",
     "file": "au-erequesting/pipelines/fhir-to-http.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": {
+      "start": 13100,
+      "end": 13199
+    }
   },
   "webhook": {
     "name": "Webhook Middleware",
@@ -586,7 +610,8 @@
     "directory": "webhook",
     "file": "webhook/pipelines/webhook.toml",
     "type": "pipeline",
-    "since": "0.11"
+    "since": "0.11",
+    "port_block": { "start": 12000, "end": 12099 }
   },
   "santas-workshop": {
     "name": "Santa's Workshop",
@@ -652,7 +677,8 @@
     ],
     "directory": "dicom_to_dicomweb",
     "file": "dicom_to_dicomweb/pipelines/bridge.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 12200, "end": 12299 }
   },
   "ucp-checkout": {
     "name": "UCP Checkout",
@@ -675,19 +701,18 @@
       },
       {
         "title": "Payment Negotiation",
-        "description": "Dynamic payment handler selection with Google Pay, Shop Pay, card tokenization"
+        "description": "Map the backend's payment providers (Google Pay, Shop Pay) to UCP payment handlers"
       }
     ],
     "prerequisites": [
       "HTTP Service",
-      "Transform Middleware",
-      "JSON Extractor",
-      "AI"
+      "Transform Middleware"
     ],
     "directory": "ucp-checkout",
     "file": "ucp-checkout/pipelines/checkout-create.toml",
     "type": "pipeline",
-    "featured": true
+    "featured": true,
+    "port_block": { "start": 13900, "end": 13999 }
   },
   "jmix-backend": {
     "name": "JMIX Backend Forwarding",
@@ -717,7 +742,8 @@
     ],
     "directory": "jmix-backend",
     "file": "jmix-backend/pipelines/jmix-backend.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 11900, "end": 11999 }
   },
   "dicom-to-jmix": {
     "name": "DICOM C-STORE to JMIX",
@@ -749,7 +775,8 @@
     ],
     "directory": "dicom-to-jmix",
     "file": "dicom-to-jmix/pipelines/dicom-to-jmix.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 11800, "end": 11899 }
   },
   "data-mesh": {
     "name": "Data Mesh",
@@ -780,7 +807,8 @@
     ],
     "directory": "data-mesh",
     "file": "data-mesh/pipelines/api.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 13300, "end": 13399 }
   },
   "http-file-upload": {
     "name": "HTTP File Upload",
@@ -812,7 +840,8 @@
     ],
     "directory": "http-file-upload",
     "file": "http-file-upload/pipelines/upload.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 12700, "end": 12799 }
   },
   "http-with-middleware": {
     "name": "HTTP with Middleware",
@@ -845,7 +874,8 @@
     ],
     "directory": "http-with-middleware",
     "file": "http-with-middleware/pipelines/pipeline.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 12400, "end": 12499 }
   },
   "dicom-ai": {
     "name": "DICOM to AI Gateway",
@@ -879,7 +909,8 @@
     "directory": "dicom-ai",
     "file": "dicom-ai/pipelines/dicom-to-ai.toml",
     "type": "pipeline",
-    "featured": true
+    "featured": true,
+    "port_block": { "start": 13500, "end": 13599 }
   },
   "fhir-to-legacy": {
     "name": "FHIR to Legacy HTTP",
@@ -911,7 +942,8 @@
     ],
     "directory": "fhir-to-legacy",
     "file": "fhir-to-legacy/pipelines/fhir-to-legacy.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 12600, "end": 12699 }
   },
   "legacy-to-fhir": {
     "name": "Legacy HTTP to FHIR",
@@ -943,7 +975,8 @@
     ],
     "directory": "legacy-to-fhir",
     "file": "legacy-to-fhir/pipelines/legacy-to-fhir.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 12900, "end": 12999 }
   },
   "webhook-to-fhir": {
     "name": "Webhook to FHIR",
@@ -977,7 +1010,8 @@
     ],
     "directory": "webhook-to-fhir",
     "file": "webhook-to-fhir/pipelines/webhook-to-fhir.toml",
-    "type": "pipeline"
+    "type": "pipeline",
+    "port_block": { "start": 12100, "end": 12199 }
   },
   "mcp-to-http": {
     "name": "MCP to HTTP Bridge",
@@ -1011,6 +1045,7 @@
     "directory": "mcp-to-http",
     "file": "mcp-to-http/pipelines/mcp-to-http.toml",
     "type": "pipeline",
-    "featured": true
+    "featured": true,
+    "port_block": { "start": 11400, "end": 11499 }
   }
 }

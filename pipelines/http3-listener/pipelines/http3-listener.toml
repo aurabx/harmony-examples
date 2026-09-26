@@ -48,7 +48,7 @@ enabled = true
 # Endpoints
 # ------------------------
 
-# HTTP endpoint - receives both HTTP/1.x (port 8080) and HTTP/3 (port 443)
+# HTTP endpoint - receives both HTTP/1.x (port 12800) and HTTP/3 (port 443)
 # The Http3Adapter serves the same pipelines/endpoints as HttpAdapter
 [endpoints.api_endpoint]
 service = "http"

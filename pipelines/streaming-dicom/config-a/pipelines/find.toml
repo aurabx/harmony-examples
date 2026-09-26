@@ -1,0 +1,36 @@
+# Harmony A: C-FIND pipeline.
+#
+# Receives C-FIND on the shared SCP port 18011 and forwards the query to
+# Harmony B's /find endpoint. Harmony B issues C-FIND to Orthanc and returns
+# the full result set as a standard HTTP response (non-streaming). Harmony A
+# delivers the matches back as DIMSE C-FIND response datasets.
+
+[pipelines.find_pipeline]
+description = "C-FIND: client -> Harmony A -> Harmony B /find -> Orthanc"
+networks = ["dicom_network"]
+endpoints = ["find_scp"]
+backends = ["harmony_b_find"]
+middleware = ["dicom_to_http"]
+
+[endpoints.find_scp]
+service = "dicom_scp"
+
+[endpoints.find_scp.options]
+local_aet = "HARMONY_A"
+bind_addr = "127.0.0.1"
+port = 18011
+enable_echo = false
+enable_find = true
+enable_get = false
+enable_store = false
+enable_move = false
+
+[middleware.dicom_to_http]
+type = "dicom_to_http"
+
+[backends.harmony_b_find]
+service = "http"
+
+[backends.harmony_b_find.options]
+base_url = "http://127.0.0.1:18020"
+path_prefix = "/find"

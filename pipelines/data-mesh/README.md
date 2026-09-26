@@ -120,11 +120,42 @@ The echo backend returns request metadata, demonstrating how requests flow throu
 
 2. **Egress Flow**: Outgoing requests to partner systems are authenticated with mesh JWT tokens and routed through the configured backend.
 
+## Two-Node Mesh Test
+
+`nodes/` holds a working two-node mesh that `htest` runs end to end. It is separate from the single-node example above.
+
+```
+client --> node B (127.0.0.1:13310) --mesh egress + JWT--> node A (127.0.0.1:13300) --> backend (127.0.0.1:13320)
+```
+
+- **Node B** (`nodes/node-b/`) accepts requests on `/api`. Its egress signs each forwarded request with an HS256 mesh JWT.
+- **Node A** (`nodes/node-a/`) matches requests to its mesh ingress `http://127.0.0.1:13300/api`. Its `mesh_auth` middleware validates the JWT before the backend is called.
+- **Backend** (`nodes/backend/server.py`) echoes each request as JSON. It also appends `METHOD PATH authorization_headers=N` to `tmp/backend-requests.log`.
+
+Both nodes share the mesh `test_mesh` and its `jwt_secret`. Admin APIs listen on 13301 (node A) and 13311 (node B).
+
+`test.toml` checks that:
+
+- `GET /api/test` and `POST /api/data` sent to node B reach the backend through node A. Node B attaches the mesh JWT and node A validates it. The backend receives no `Authorization` header: the mesh JWT authenticates node B to node A and Harmony does not forward it upstream.
+- Requests sent straight to node A with no token, a malformed token, or a token signed with the wrong secret get `401`.
+- `hooks/tests.sh` confirms the backend saw only the two mesh requests, each with zero `Authorization` headers. None of the rejected requests reached it.
+
+Run it from the harmony-examples root:
+
+```bash
+htest --examples-dir . run data-mesh --strict
+```
+
+htest builds harmony-proxy from the sibling `harmony-proxy` checkout (or `HARMONY_PROXY_DIR`). Logs land in `tmp/`: `tmp/harmony.log` (node A), `tmp/node-b.log`, `tmp/backend.log`, and per-node log files under `tmp/node-a/` and `tmp/node-b/`.
+
 ## Files
 
 - `config.toml` - Main configuration file with mesh_path setting
 - `pipelines/api.toml` - Pipeline, endpoint, and backend definitions
 - `mesh/healthcare.toml` - Mesh, ingress, and egress definitions
+- `nodes/node-a/`, `nodes/node-b/` - Two-node mesh configs used by `test.toml`
+- `nodes/backend/server.py` - Echo backend for the two-node test
+- `test.toml`, `hooks/` - htest definition and hooks for the two-node test
 - `tmp/` - Created at runtime for logs and temporary storage
 
 ## Production Considerations

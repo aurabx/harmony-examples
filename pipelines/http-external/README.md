@@ -54,7 +54,7 @@ connection.protocol = "https"
 
 ### Network
 - **Bind Address**: 0.0.0.0 (all interfaces)
-- **Port**: 8080
+- **Port**: 13600
 - **Endpoint**: `/` (all paths)
 
 ### Middleware Chain
@@ -68,19 +68,22 @@ connection.protocol = "https"
 
 ### Backend
 
-The pipeline proxies to an external HTTP service at `127.0.0.1:8888`. Update the `[targets.local_server]` section to point to your actual backend.
+The pipeline proxies to an HTTP service at `127.0.0.1:13688`. `backend.py` is a local echo backend on that port. Update the `[targets.local_server]` section to point to your actual backend.
 
 ## Example Request
 
 ```bash
-# Make a test request
-curl http://127.0.0.1:8080/api/data
+# Start the local echo backend
+python3 backend.py 13688 tmp/backend-requests.log
+
+# In another shell, make a test request
+curl http://127.0.0.1:13600/api/data
 ```
 
 ## Security Features
 
 ### Path Filtering
-Blocks requests to sensitive paths:
+Blocks requests to sensitive paths with `403 Forbidden`:
 - `/admin/*` - Administrative endpoints
 - `/internal/*` - Internal service endpoints
 
@@ -90,14 +93,25 @@ Blocks requests to sensitive paths:
 
 ### HTTP Method Filtering
 - **Allowed Methods**: GET, POST
-- **Denied Methods**: PUT, DELETE, PATCH, etc.
+- **Denied Methods**: PUT, PATCH, DELETE, HEAD and OPTIONS. The `http` service routes every standard method, so these reach the pipeline. The method policy rule denies them with `405 Method Not Allowed` and they are not forwarded.
+
+### Rate limit response
+The first request over the limit gets `429 Too Many Requests` and is not forwarded.
+
+## Testing
+
+`htest run http-external` starts `backend.py` and Harmony, then runs the cases in `test.toml`. `hooks/tests.sh` reads the backend's request log. It checks that only the allowed requests were forwarded. It then sends requests until the rate limit is used up and checks that the next one gets 429 and never reaches the backend.
 
 ## Files Structure
 
 ```
 http-external/
 ├── config.toml                    # Main proxy configuration
+├── backend.py                     # Local echo backend used by the test
 ├── pipelines/
 │   └── http-external.toml         # Pipeline definition with policies
+├── hooks/
+│   └── tests.sh                   # Backend log and rate-limit checks
+├── test.toml                      # htest cases
 └── README.md                      # This file
 ```

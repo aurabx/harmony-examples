@@ -1,31 +1,69 @@
 #!/usr/bin/env bash
-# Retrieve the sample study directly from NightOwl as a baseline, then through
-# Harmony A. Each retrieval must match the source files. If the baseline fails,
-# the fault is in NightOwl, not Harmony.
+# End-to-end tests for the streaming-dicom bridge.
 #
-# Output files are under tmp/: retrieved-direct/, retrieved-harmony/ and *.log.
+# 1. Seed Orthanc directly with the sample study over storescu. Setup runs
+#    before Orthanc starts, so seeding lives here.
+# 2. Baseline: C-GET the study directly from Orthanc, verify byte-level.
+# 3. C-FIND through Harmony A (informational — DIMSE status is reported).
+# 4. C-GET the study through Harmony A and verify byte-level.
+# 5. C-STORE the study through Harmony A and assert Orthanc's instance count
+#    grew by the expected amount.
+#
+# All output files land under $TMP_DIR (tmp/): retrieved-direct/,
+# retrieved-harmony/, seed.log, and *.log.
 set -uo pipefail
 
+source "$HTEST_LIB"
 source "$(dirname "$0")/common.sh"
-[[ -n "${TMP_DIR:-}" ]] || { echo "TMP_DIR is not set. Run this hook through htest."; exit 1; }
+[[ -n "${TMP_DIR:-}" ]] || fail "TMP_DIR is not set. Run this hook through htest."
 
 FAILED=0
-pass() { echo "PASS: $*"; }
-fail() { echo "FAIL: $*"; FAILED=1; }
+report_fail() { printf 'FAIL: %s\n' "$*" >&2; FAILED=1; }
 
-STUDY_UID=$(study_uid "$(first_study_file)")
+STUDY_UID=$(study_uid_from_file "$(first_study_file)")
+EXPECTED_INSTANCES=$(count_study_files)
 echo "StudyInstanceUID: $STUDY_UID"
+echo "Sample instance count: $EXPECTED_INSTANCES"
 
+# ---------------------------------------------------------------------------
+# 0. Preflight: Orthanc must answer C-ECHO and REST
+# ---------------------------------------------------------------------------
+if ! echoscu -aec "$ORTHANC_AET" -aet "$CALLING_AET" \
+        "$ORTHANC_HOST" "$ORTHANC_DIMSE_PORT" \
+        >"$TMP_DIR/echoscu-orthanc.log" 2>&1; then
+    fail "Orthanc did not answer C-ECHO at $ORTHANC_AET@$ORTHANC_HOST:$ORTHANC_DIMSE_PORT (see tmp/echoscu-orthanc.log)"
+fi
+
+# ---------------------------------------------------------------------------
+# 1. Seed Orthanc with the sample study via direct C-STORE (Harmony not in
+#    the loop). setup.sh runs before Orthanc is up, so seeding happens here.
+# ---------------------------------------------------------------------------
+echo "== Seed Orthanc with the sample study"
+if ! storescu +sd +r -aec "$ORTHANC_AET" -aet "$CALLING_AET" \
+        "$ORTHANC_HOST" "$ORTHANC_DIMSE_PORT" "$STUDY_DIR" \
+        >"$TMP_DIR/seed.log" 2>&1; then
+    fail "Direct C-STORE to Orthanc failed (see tmp/seed.log). Cannot proceed."
+fi
+sleep 1
+initial_count=$(orthanc_count "$ORTHANC_HTTP_BASE")
+if [[ "$initial_count" -ne "$EXPECTED_INSTANCES" ]]; then
+    fail "Orthanc holds $initial_count instances after seed, expected $EXPECTED_INSTANCES. Cannot proceed."
+fi
+pass "Orthanc seeded with $initial_count instances"
+
+# ---------------------------------------------------------------------------
 # retrieve NAME HOST PORT AET: C-GET the study into tmp/retrieved-NAME.
-# getscu can exit 0 when the C-GET fails, so the DIMSE status line is checked too.
+# getscu can exit 0 even when the C-GET fails, so the DIMSE status line is
+# also inspected.
+# ---------------------------------------------------------------------------
 retrieve() {
     local name="$1" host="$2" port="$3" aet="$4"
     local dir="$TMP_DIR/retrieved-$name" log="$TMP_DIR/cget-$name.log"
     rm -rf "$dir"
     mkdir -p "$dir"
     if ! getscu -v -S -aec "$aet" -aet "$CALLING_AET" "$host" "$port" \
-        -k QueryRetrieveLevel=STUDY -k "StudyInstanceUID=$STUDY_UID" \
-        -od "$dir" >"$log" 2>&1; then
+            -k QueryRetrieveLevel=STUDY -k "StudyInstanceUID=$STUDY_UID" \
+            -od "$dir" >"$log" 2>&1; then
         echo "getscu ($name) exited non-zero (see tmp/cget-$name.log)"
         return 1
     fi
@@ -37,30 +75,81 @@ retrieve() {
 }
 
 verify() {
-    python3 "$(dirname "$0")/verify_retrieval.py" "$STUDY_DIR" "$1"
+    python3 "$HTEST_HOOKS_DIR/verify_retrieval.py" "$STUDY_DIR" "$1"
 }
 
-echo "== Baseline: retrieve directly from NightOwl"
-if retrieve direct "$NIGHTOWL_HOST" "$NIGHTOWL_PORT" "$NIGHTOWL_AET" && verify "$TMP_DIR/retrieved-direct"; then
-    pass "NightOwl returns the study unchanged"
+# ---------------------------------------------------------------------------
+# 2. Baseline C-GET direct from Orthanc
+# ---------------------------------------------------------------------------
+echo "== Baseline: retrieve directly from Orthanc"
+if retrieve direct "$ORTHANC_HOST" "$ORTHANC_DIMSE_PORT" "$ORTHANC_AET" \
+        && verify "$TMP_DIR/retrieved-direct"; then
+    pass "Orthanc returns the study unchanged"
 else
-    fail "NightOwl does not return the study correctly, so the Harmony result would not be meaningful"
-    exit 1
+    fail "Orthanc does not return the study correctly; downstream Harmony result would not be meaningful"
 fi
 
+# ---------------------------------------------------------------------------
+# 3. C-FIND through Harmony A (informational)
+# ---------------------------------------------------------------------------
+# grep -a keeps GNU/BSD grep from bailing on the NULL padding dcmtk emits in
+# some fields (AURA-2394).
 echo "== C-FIND through Harmony A (informational)"
-if findscu -v -S -aec "$HARMONY_A_AET" -aet "$CALLING_AET" "$HARMONY_A_HOST" "$HARMONY_A_PORT" \
-    -k QueryRetrieveLevel=STUDY -k "StudyInstanceUID=$STUDY_UID" >"$TMP_DIR/cfind-harmony.log" 2>&1; then
-    echo "C-FIND completed with $(grep -c 'Find Response.*Pending' "$TMP_DIR/cfind-harmony.log") match(es)"
+if findscu -v -S -aec "$HARMONY_A_AET" -aet "$CALLING_AET" \
+        "$HARMONY_A_HOST" "$HARMONY_A_PORT" \
+        -k QueryRetrieveLevel=STUDY -k "StudyInstanceUID=$STUDY_UID" \
+        >"$TMP_DIR/cfind-harmony.log" 2>&1; then
+    matches=$(grep -a -c 'Find Response.*Pending' "$TMP_DIR/cfind-harmony.log" || true)
+    echo "C-FIND completed with $matches match(es)"
 else
     echo "C-FIND exited non-zero (see tmp/cfind-harmony.log). Not part of the pass criteria."
 fi
 
-echo "== Retrieve through Harmony A"
-if retrieve harmony "$HARMONY_A_HOST" "$HARMONY_A_PORT" "$HARMONY_A_AET" && verify "$TMP_DIR/retrieved-harmony"; then
+# ---------------------------------------------------------------------------
+# 4. C-GET through Harmony A
+# ---------------------------------------------------------------------------
+echo "== Retrieve through Harmony A (C-GET)"
+if retrieve harmony "$HARMONY_A_HOST" "$HARMONY_A_PORT" "$HARMONY_A_AET" \
+        && verify "$TMP_DIR/retrieved-harmony"; then
     pass "Harmony A returns every instance with matching UIDs and pixel data"
 else
-    fail "Instances retrieved through Harmony A do not match the source study"
+    report_fail "Instances retrieved through Harmony A do not match the source study"
+fi
+
+# ---------------------------------------------------------------------------
+# 5. C-STORE through Harmony A
+# ---------------------------------------------------------------------------
+# Orthanc's default behaviour is to reject a duplicate SOPInstanceUID, so
+# re-pushing the seeded study would leave the count unchanged. Delete every
+# instance first, then push through Harmony A, then check the count reached
+# EXPECTED_INSTANCES.
+echo "== C-STORE through Harmony A"
+if ! curl -sf -X DELETE "$ORTHANC_HTTP_BASE/instances" -H 'accept: */*' >/dev/null; then
+    # /instances DELETE is not universally supported; fall back to iterating.
+    ids=$(curl -sf "$ORTHANC_HTTP_BASE/instances" | jq -r '.[]' 2>/dev/null || true)
+    for id in $ids; do
+        curl -sf -X DELETE "$ORTHANC_HTTP_BASE/instances/$id" >/dev/null || true
+    done
+fi
+sleep 1
+pre_store=$(orthanc_count "$ORTHANC_HTTP_BASE")
+if [[ "$pre_store" -ne 0 ]]; then
+    echo "WARNING: Orthanc still holds $pre_store instances after purge; using relative check."
+fi
+
+if storescu -v +sd +r -aec "$HARMONY_A_AET" -aet "$CALLING_AET" \
+        "$HARMONY_A_HOST" "$HARMONY_A_PORT" "$STUDY_DIR" \
+        >"$TMP_DIR/cstore-harmony.log" 2>&1; then
+    sleep 1
+    actual_count=$(orthanc_count "$ORTHANC_HTTP_BASE")
+    expected_total=$(( pre_store + EXPECTED_INSTANCES ))
+    if [[ "$actual_count" -eq "$expected_total" ]]; then
+        pass "Orthanc holds $actual_count instances after C-STORE through Harmony A"
+    else
+        report_fail "Orthanc reports $actual_count instances after C-STORE, expected $expected_total (see tmp/cstore-harmony.log)"
+    fi
+else
+    report_fail "storescu through Harmony A exited non-zero (see tmp/cstore-harmony.log)"
 fi
 
 exit "$FAILED"

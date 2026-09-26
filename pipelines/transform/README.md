@@ -45,7 +45,7 @@ None - this example is self-contained.
 ## Configuration
 
 - **Proxy ID**: `harmony-transform`
-- **HTTP Listener**: `127.0.0.1:8083`
+- **HTTP Listener**: `127.0.0.1:13000`
 - **Endpoint Path**: `/transform`
 - **Log File**: `./tmp/harmony_transform.log`
 - **Storage**: `./tmp`
@@ -104,13 +104,13 @@ Basic field renaming transformation.
    cargo run -- --config examples/transform/config.toml
    ```
 
-2. The service will start and bind to `127.0.0.1:8083`
+2. The service will start and bind to `127.0.0.1:13000`
 
 ## Testing
 
 ```bash
 # Test patient to FHIR transformation
-curl -X POST http://127.0.0.1:8083/transform \
+curl -X POST http://127.0.0.1:13000/transform \
   -H "Content-Type: application/json" \
   -d '{
     "PatientID": "12345",

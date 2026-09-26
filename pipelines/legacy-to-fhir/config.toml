@@ -20,7 +20,7 @@ interface = "wg0"
 
 [network.http_net.http]
 bind_address = "127.0.0.1"
-bind_port = 8080
+bind_port = 12900
 
 # Logging
 [logging]
@@ -41,8 +41,6 @@ module = ""
 [services.fhir]
 module = ""
 
-[services.echo]
-module = ""
 
 # Middleware types
 [middleware_types.transform]
@@ -54,10 +52,22 @@ module = ""
 [middleware_types.json_extractor]
 module = ""
 
+[middleware_types.policies]
+module = ""
+
 # Target definition - FHIR server backend
+# The default target is the local FHIR stand-in (fhir-server.py), which
+# serves FHIR R4 under /baseR4 on port 12988. Start it before Harmony:
+#   python3 fhir-server.py 12988
+# To use the public HAPI FHIR test server instead, replace the connection
+# with:
+#   connection.host = "hapi.fhir.org"
+#   connection.port = 443
+#   connection.protocol = "https"
+#   connection.base_path = "/baseR4"
 [targets.fhir_server]
-connection.host = "hapi.fhir.org"
-connection.port = 443
-connection.protocol = "https"
+connection.host = "127.0.0.1"
+connection.port = 12988
+connection.protocol = "http"
 connection.base_path = "/baseR4"
 timeout_secs = 60

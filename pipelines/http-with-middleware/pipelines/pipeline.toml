@@ -17,19 +17,19 @@
 # Test Commands:
 # 
 # ✅ Valid request (should succeed):
-#   curl -X POST http://localhost:8080/api/transform \
+#   curl -X POST http://localhost:12480/api/transform \
 #     -u testuser:testpass \
 #     -H "Content-Type: application/json" \
 #     -d '{"name": "John Doe", "id": "12345"}'
 #
 # ❌ Invalid path (should 404):
-#   curl http://localhost:8080/invalid/path
+#   curl http://localhost:12480/invalid/path
 #
 # ❌ Invalid method (should 403):
-#   curl -X DELETE http://localhost:8080/api/transform
+#   curl -X DELETE http://localhost:12480/api/transform
 #
 # ❌ Invalid content type (should 403):
-#   curl -X POST http://localhost:8080/api/transform \
+#   curl -X POST http://localhost:12480/api/transform \
 #     -H "Content-Type: text/plain" \
 #     -d "plain text"
 # ==============================================================================

@@ -1,0 +1,75 @@
+# ==============================================================================
+# UCP Checkout Session Pipeline (get and update)
+# ==============================================================================
+# GET   /v1/checkout/sessions/{id}
+# PATCH /v1/checkout/sessions/{id}
+#
+# One endpoint serves both methods, so they share this pipeline. GET reads
+# the backend cart (GET /api/carts/{id}). PATCH replaces its line items
+# and/or buyer (PATCH /api/carts/{id}). Both answer with the UCP checkout
+# session.
+# ==============================================================================
+
+[pipelines.checkout_session]
+description = "Read or update a UCP checkout session backed by a commerce backend cart"
+networks = ["http_net"]
+endpoints = ["checkout_session_endpoint"]
+middleware = [
+    "checkout_session_policies",
+    "checkout_session_request",
+    "checkout_session_response",
+]
+backends = ["commerce_api"]
+
+# Routes /v1/checkout/sessions/{id} and the paths below it, except
+# /v1/checkout/sessions/{id}/complete, which is more specific.
+[endpoints.checkout_session_endpoint]
+service = "http"
+[endpoints.checkout_session_endpoint.options]
+path_prefix = "/v1/checkout/sessions/{id}"
+
+# ==============================================================================
+# Middleware
+# ==============================================================================
+
+[middleware.checkout_session_policies]
+type = "policies"
+[middleware.checkout_session_policies.options]
+policies = ["checkout_session_get_or_update"]
+
+# Sets the backend path from the session id. A PATCH body is translated
+# like a create body. A GET is forwarded with no body.
+[middleware.checkout_session_request]
+type = "transform"
+[middleware.checkout_session_request.options]
+spec_path = "ucp_session_to_cart.json"
+apply = "left"
+fail_on_error = true
+
+[middleware.checkout_session_response]
+type = "transform"
+[middleware.checkout_session_response.options]
+spec_path = "cart_to_ucp_session.json"
+apply = "right"
+fail_on_error = true
+
+# ==============================================================================
+# Policies
+# ==============================================================================
+
+[policies.checkout_session_get_or_update]
+id = "checkout_session_get_or_update"
+name = "UCP session item accepts GET and PATCH only"
+enabled = true
+rules = ["checkout_session_allow_get_patch"]
+
+[rules.checkout_session_allow_get_patch]
+id = "checkout_session_allow_get_patch"
+name = "Allow GET and PATCH on a checkout session"
+type = "method"
+weight = 80
+enabled = true
+
+[rules.checkout_session_allow_get_patch.options]
+mode = "allow"
+methods = ["GET", "PATCH"]

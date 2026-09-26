@@ -1,0 +1,16 @@
+title = "HTTP to HTTP/3 Backend"
+
+[skip]
+reason = "The HTTP/3 backend client cannot reach any HTTP/3 server: it sends no ALPN, binds IPv4 only and drops base_path (AURA-2453). The committed config also targets an external host (cloudflare-quic.com)."
+
+# To make this testable once AURA-2453 is fixed: declare a harmony_config
+# service that runs an HTTP/3 listener (see http3-listener) with a generated
+# certificate, point a generated test config's backend at it with
+# ca_cert_path, give this example a port_block, and assert the listener's
+# backend body comes back through this Harmony.
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:8080"

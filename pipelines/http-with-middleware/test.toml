@@ -2,25 +2,25 @@ title = "HTTP with Middleware"
 
 [[service]]
 name = "backend"
-command = ["python3", "-m", "http.server", "8888"]
+command = ["python3", "-m", "http.server", "12488"]
 workdir = "tmp/backend"
 
 [service.readiness]
-http = "http://127.0.0.1:8888/"
+http = "http://127.0.0.1:12488/"
 timeout_secs = 15
 
 [harmony]
 config = "config.toml"
 
 [harmony.readiness]
-http = "http://127.0.0.1:8080/health"
+http = "http://127.0.0.1:12480/health"
 http_status = [200, 404]
 timeout_secs = 30
 
 [[test]]
 name = "Authenticated GET /api/data.json returns 200"
 [test.request]
-url = "http://127.0.0.1:8080/api/data.json"
+url = "http://127.0.0.1:12480/api/data.json"
 basic_auth = "testuser:testpass"
 [test.request.headers]
 "Content-Type" = "application/json"
@@ -31,7 +31,7 @@ body_is_json = true
 [[test]]
 name = "Path filter blocks /invalid/path"
 [test.request]
-url = "http://127.0.0.1:8080/invalid/path"
+url = "http://127.0.0.1:12480/invalid/path"
 basic_auth = "testuser:testpass"
 [test.expect]
 status = 404
@@ -39,7 +39,7 @@ status = 404
 [[test]]
 name = "Method filter blocks DELETE"
 [test.request]
-url = "http://127.0.0.1:8080/api/transform"
+url = "http://127.0.0.1:12480/api/transform"
 method = "DELETE"
 basic_auth = "testuser:testpass"
 [test.expect]
@@ -48,7 +48,7 @@ status = [403, 405]
 [[test]]
 name = "Content-type filter blocks text/plain"
 [test.request]
-url = "http://127.0.0.1:8080/api/data.json"
+url = "http://127.0.0.1:12480/api/data.json"
 basic_auth = "testuser:testpass"
 [test.request.headers]
 "Content-Type" = "text/plain"
@@ -58,7 +58,7 @@ status = [403, 415]
 [[test]]
 name = "Basic auth rejects missing credentials"
 [test.request]
-url = "http://127.0.0.1:8080/api/transform"
+url = "http://127.0.0.1:12480/api/transform"
 method = "POST"
 body = '{"test": "data"}'
 [test.request.headers]
@@ -69,7 +69,7 @@ status = 401
 [[test]]
 name = "Management API /admin/info returns 200"
 [test.request]
-url = "http://127.0.0.1:9090/admin/info"
+url = "http://127.0.0.1:12490/admin/info"
 [test.expect]
 status = 200
 

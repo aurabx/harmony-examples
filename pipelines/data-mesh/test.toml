@@ -1,0 +1,111 @@
+title = "Data Mesh (two-node JWT mesh)"
+
+# Two Harmony nodes form a local mesh in front of a Python backend:
+#
+#   client --HTTP--> node B (13310) --mesh egress + JWT--> node A (13300) --HTTP--> backend (13320)
+#
+# Node B signs each forwarded request with an HS256 mesh JWT. Node A matches
+# the request to its mesh ingress (http://127.0.0.1:13300/api) and validates
+# the JWT before calling the backend. The mesh JWT is Harmony-to-Harmony
+# authentication: node A strips it and the backend receives no
+# Authorization header. The backend echoes the request it received and
+# appends "METHOD PATH authorization_headers=N" to tmp/backend-requests.log.
+#
+# Node A is the main Harmony process. Node B is a second Harmony process
+# started via the harmony_config service kind. Host-side ports fit the
+# pipeline's port_block (13300-13399 in pipelines.json). The top-level
+# config.toml is the single-node illustrative example and is not run here.
+
+[[service]]
+name = "backend"
+# `-u` keeps stdout unbuffered so tmp/backend.log is readable mid-run.
+command = ["python3", "-u", "nodes/backend/server.py", "13320", "tmp/backend-requests.log"]
+
+[service.readiness]
+http = "http://127.0.0.1:13320/health"
+http_status = [200]
+timeout_secs = 15
+
+[[service]]
+name = "node-b"
+harmony_config = "nodes/node-b/config.toml"
+
+[service.readiness]
+tcp = "127.0.0.1:13310"
+timeout_secs = 60
+
+[harmony]
+config = "nodes/node-a/config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:13300"
+timeout_secs = 60
+
+# ------------------------------------------------------------------------
+# Through the mesh: client -> node B -> node A -> backend.
+# ------------------------------------------------------------------------
+
+[[test]]
+name = "GET via node B reaches the backend without the mesh JWT"
+[test.request]
+url = "http://127.0.0.1:13310/api/test"
+[test.expect]
+status = 200
+body_contains = "Request successfully routed through mesh!"
+# The backend echoes the headers it received. Node A only calls the
+# backend after validating node B's mesh JWT (the rejection cases below
+# prove an ingress request without a valid JWT gets 401), and then drops
+# it: the JWT authenticates node B to node A, not to the backend. The
+# only way "Bearer" could appear in the echo is a forwarded token.
+body_not_contains = "Bearer"
+
+[[test]]
+name = "POST via node B carries the JSON body to the backend"
+[test.request]
+url = "http://127.0.0.1:13310/api/data"
+method = "POST"
+body = '{"message":"Hello mesh!"}'
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+status = 200
+body_contains = "Hello mesh!"
+body_not_contains = "Bearer"
+
+# ------------------------------------------------------------------------
+# Direct to node A's mesh ingress without a valid mesh JWT. Each must be
+# rejected with 401 before the backend is called; hooks/tests.sh checks
+# the backend request log to prove none of these reached it.
+# ------------------------------------------------------------------------
+
+[[test]]
+name = "Node A rejects ingress request with no Authorization header"
+[test.request]
+url = "http://127.0.0.1:13300/api/test"
+[test.expect]
+status = 401
+
+[[test]]
+name = "Node A rejects ingress request with a malformed bearer token"
+[test.request]
+url = "http://127.0.0.1:13300/api/test"
+[test.request.headers]
+"Authorization" = "Bearer garbage"
+[test.expect]
+status = 401
+
+[[test]]
+name = "Node A rejects ingress request with a JWT signed by the wrong secret"
+[test.request]
+url = "http://127.0.0.1:13300/api/test"
+[test.request.headers]
+# HS256 token signed with the deliberately wrong secret
+# "deliberately-wrong-secret". Claims are otherwise valid for this mesh:
+# mesh_id = "test_mesh", iss = "test_mesh", exp = 4102444800 (2100-01-01).
+"Authorization" = "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJoYXJtb255LXByb3h5IiwiaXNzIjoidGVzdF9tZXNoIiwiaWF0IjoxNzkwMDAwMDAwLCJleHAiOjQxMDI0NDQ4MDAsIm1lc2hfaWQiOiJ0ZXN0X21lc2gifQ.9sZ2jZHfEsaPzbtJXMlhuLNqf4VVVjU2lJI_GRc9ubY"
+[test.expect]
+status = 401
+
+[hooks]
+setup = "hooks/setup.sh"
+tests = "hooks/tests.sh"

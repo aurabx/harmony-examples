@@ -1,37 +1,72 @@
 # ==============================================================================
 # UCP Checkout Session Complete Pipeline
 # ==============================================================================
-# Implements UCP checkout session complete operation
-# Endpoint: POST /v1/checkout/sessions/{id}/complete
+# POST /v1/checkout/sessions/{id}/complete
+#
+# Translates the UCP complete request into the backend checkout call
+# (POST /api/carts/{id}/checkout). The backend places the order and returns
+# the closed cart, which is answered as a completed UCP checkout session
+# with its order.
 # ==============================================================================
 
 [pipelines.checkout_complete]
-network = "http_net"
-path = "/v1/checkout/sessions/*/complete"
-method = "POST"
-backend_ref = "commerce_backend"
-
+description = "Complete a UCP checkout session by checking out the commerce backend cart"
+networks = ["http_net"]
+endpoints = ["checkout_complete_endpoint"]
 middleware = [
-    "ucp_to_backend",
-    "backend_to_ucp"
+    "checkout_complete_policies",
+    "checkout_complete_request",
+    "checkout_complete_response",
 ]
+backends = ["commerce_api"]
+
+[endpoints.checkout_complete_endpoint]
+service = "http"
+[endpoints.checkout_complete_endpoint.options]
+path_prefix = "/v1/checkout/sessions/{id}/complete"
 
 # ==============================================================================
-# MIDDLEWARE DEFINITIONS
+# Middleware
 # ==============================================================================
 
-[middleware.ucp_to_backend]
+[middleware.checkout_complete_policies]
+type = "policies"
+[middleware.checkout_complete_policies.options]
+policies = ["checkout_complete_post_only"]
+
+# payment_token, payment_method and billing_address become the backend's
+# gateway_token, payment_method and billing_addr.
+[middleware.checkout_complete_request]
 type = "transform"
-
-[middleware.ucp_to_backend.options]
-spec_path = "mock_backend_order.json"
+[middleware.checkout_complete_request.options]
+spec_path = "ucp_complete_to_checkout.json"
 apply = "left"
 fail_on_error = true
 
-[middleware.backend_to_ucp]
+[middleware.checkout_complete_response]
 type = "transform"
-
-[middleware.backend_to_ucp.options]
-spec_path = "order_to_ucp.json"
+[middleware.checkout_complete_response.options]
+spec_path = "cart_to_ucp_session.json"
 apply = "right"
 fail_on_error = true
+
+# ==============================================================================
+# Policies
+# ==============================================================================
+
+[policies.checkout_complete_post_only]
+id = "checkout_complete_post_only"
+name = "UCP session complete accepts POST only"
+enabled = true
+rules = ["checkout_complete_allow_post"]
+
+[rules.checkout_complete_allow_post]
+id = "checkout_complete_allow_post"
+name = "Allow POST to complete a checkout session"
+type = "method"
+weight = 80
+enabled = true
+
+[rules.checkout_complete_allow_post.options]
+mode = "allow"
+methods = ["POST"]

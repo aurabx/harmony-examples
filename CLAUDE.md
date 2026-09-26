@@ -9,7 +9,7 @@ This repository packages example Harmony/Runbeam pipelines and transforms for he
 Key use cases:
 - Ready-to-use example pipelines for HTTP, FHIR, DICOM, DICOMweb, JMIX, transforms, and security patterns
 - A catalog of pipelines/transforms consumable from PHP and Node
-- A Docker-based mesh networking example
+- A two-node mesh networking example (`pipelines/data-mesh`), tested by htest
 
 High-level layout (see `README.md` for details):
 - `pipelines/` – one directory per example pipeline, each with its own `README.md`, `config.toml`, and nested pipeline/transform config
@@ -17,7 +17,6 @@ High-level layout (see `README.md` for details):
 - `src/TemplateLoader.php` – PHP utility to load the pipeline/transform catalogs
 - `tests/TemplateLoaderTest.php` – PHPUnit tests for the loader and catalog structure
 - `pipelines.json`, `transforms.json`, `workload-diagrams.json` – catalog metadata exported by the package
-- `docker/` – Docker-based examples, including a mesh networking test setup
 
 ## Commands
 
@@ -54,19 +53,18 @@ cd pipelines/basic-echo
 harmony-proxy --config config.toml
 
 # In another shell, exercise the endpoint
-curl http://127.0.0.1:8080/echo
+curl http://127.0.0.1:13400/echo
 ```
 
 Each pipeline under `pipelines/*` has its own `README.md` with example-specific commands and endpoints; prefer those per-pipeline docs when making changes or debugging.
 
-### Docker mesh networking test
+### Mesh networking test
 
-The Docker-based mesh example lives under `docker/`. The exact directory name and commands are documented in `docker/mesh/README.md`; follow that file when running or modifying the mesh example.
+The two-node mesh test lives in `pipelines/data-mesh`. htest starts both Harmony nodes and the Python backend from `pipelines/data-mesh/test.toml`. No Docker is needed.
 
-Key operations (see that README for the authoritative commands):
-- Bring up the mesh test stack with Docker Compose (builds Harmony from source or uses a local binary depending on configuration)
-- Send HTTP requests through the entry node to verify mesh routing
-- Use `docker compose logs` and the admin endpoints to debug node and backend behaviour
+```bash path=null start=null
+htest --examples-dir . run data-mesh
+```
 
 ## Architecture and key components
 
@@ -141,16 +139,14 @@ Be aware that JavaScript/TypeScript consumers may rely on the stability of the e
 
 These patterns are shared across many example `config.toml` files; keep new configurations consistent with them to make examples easier to understand and reuse.
 
-### Docker mesh networking example
+### Mesh networking example
 
-The mesh example under `docker/` demonstrates a small multi-node Harmony deployment:
+The data-mesh htest (`pipelines/data-mesh/test.toml`, node configs under `pipelines/data-mesh/nodes/`) demonstrates a small multi-node Harmony deployment:
 - **Node B (entry point)** accepts external HTTP traffic on one port and forwards it into the mesh using JWT-authenticated egress
 - **Node A (backend node)** receives mesh ingress traffic, validates JWTs, and forwards requests to a simple Python HTTP backend
 - **Python backend** echoes request details in JSON, confirming that traffic has traversed the mesh path
 
-The Docker Compose setup also includes:
-- Admin/management ports for each node (health checks, diagnostics)
-- A shared JWT secret for mesh authentication (meant to be changed outside of local testing)
+The nodes share an HS256 mesh JWT secret that is only meant for local testing.
 
 When editing or extending this example, preserve the separation of concerns between:
 - Entry nodes that expose public HTTP endpoints and speak mesh egress

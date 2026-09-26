@@ -18,10 +18,11 @@ enable_wireguard = false
 interface = "wg0"
 
 # TCP network bind settings - used by all protocol adapters
-# For DICOM SCP, this is where the DIMSE listener will bind
+# For DICOM SCP, this is where the DIMSE listener will bind.
+# Sits inside the dicom-ai port_block (13500-13599 in pipelines.json).
 [network.dicom_net.tcp_config]
 bind_address = "0.0.0.0"
-bind_port = 11113
+bind_port = 13500
 
 # Logging
 [logging]
@@ -52,12 +53,16 @@ module = ""
 # Peer definition for the DICOM listener (New in v1.9)
 [peers.listener_config]
 connection.host = "0.0.0.0"
-connection.port = 11113
+connection.port = 13500
 connection.protocol = "dicom"
 
-# Target definition for AI Cloud API backend
+# Target definition for the AI Cloud API backend.
+# This is a local stand-in for a cloud AI API. It points at htest's embedded
+# webhook mock so the test can assert on the JSON request Harmony sends. The
+# port sits inside the dicom-ai port_block (13500-13599 in pipelines.json) and
+# matches the mock service in test.toml. For a real deployment, set the host,
+# port 443 and protocol "https" of your AI service.
 [targets.ai_service]
-connection.host = "ai-service.example.com"
-connection.port = 443
-connection.protocol = "https"
-connection.tls.enabled = true
+connection.host = "127.0.0.1"
+connection.port = 13510
+connection.protocol = "http"

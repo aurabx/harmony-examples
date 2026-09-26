@@ -59,10 +59,15 @@ path_prefix = "/api"
 # ------------------------
 
 # HTTP/3 backend using QUIC transport
-# This backend connects to an upstream server using HTTP/3 over QUIC
+# This backend connects to an upstream server using HTTP/3 over QUIC.
+# The upstream is set in the backend options, not through a [targets]
+# entry: target validation does not accept an HTTP/3 protocol value
+# (AURA-2453).
 [backends.h3_backend]
 service = "http3"
-target_ref = "cloudflare_quic"
+[backends.h3_backend.options]
+host = "cloudflare-quic.com"
+port = 443
 
 # ------------------------
 # Alternative: HTTP/3 Backend with Custom CA

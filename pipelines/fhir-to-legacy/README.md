@@ -48,7 +48,7 @@ To use this pipeline in your Harmony deployment, follow the [Adding Pipelines gu
 
 ### Network Settings
 
-- **HTTP Listener**: `127.0.0.1:8080`
+- **HTTP Listener**: `127.0.0.1:12600`
 - **Endpoint Path**: `/Patient`
 - **Content-Type**: `application/fhir+json`
 
@@ -79,7 +79,7 @@ FHIR Client                    Harmony Proxy                    Legacy API
 
 2. **Test with a FHIR Patient resource**:
    ```bash
-   curl -X POST http://127.0.0.1:8080/Patient \
+   curl -X POST http://127.0.0.1:12600/Patient \
      -H "Content-Type: application/fhir+json" \
      -d '{
        "resourceType": "Patient",

@@ -1,0 +1,53 @@
+[
+  {
+    "comment": "Harmony calls this spec with {\"data\": <body>, \"context\": {...}}. The output's data field becomes the new body. Map a UCP complete request to the backend checkout call: payment_method selects the payment handler by id, payment_token becomes gateway_token and billing_address becomes billing_addr. The session id is captured from the request URI.",
+    "operation": "shift",
+    "spec": {
+      "data": {
+        "payment_token": "data.gateway_token",
+        "payment_method": "data.payment_method",
+        "billing_address": {
+          "street_address": "data.billing_addr.line1",
+          "extended_address": "data.billing_addr.line2",
+          "address_locality": "data.billing_addr.city",
+          "address_region": "data.billing_addr.state",
+          "postal_code": "data.billing_addr.zip",
+          "address_country": "data.billing_addr.country"
+        }
+      },
+      "context": {
+        "request_details": {
+          "uri": {
+            "/v1/checkout/sessions/*/complete": {
+              "$(0,1)": "route.cart_id"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "comment": "Build the backend path /api/carts/{cart_id}/checkout.",
+    "operation": "modify-overwrite-beta",
+    "spec": {
+      "route": {
+        "uri": "=concat('/api/carts/',@(1,cart_id),'/checkout')"
+      }
+    }
+  },
+  {
+    "operation": "shift",
+    "spec": {
+      "data": "data",
+      "route": {
+        "uri": "context.target_details.uri"
+      }
+    }
+  },
+  {
+    "operation": "default",
+    "spec": {
+      "data": null
+    }
+  }
+]

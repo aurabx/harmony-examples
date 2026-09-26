@@ -1,0 +1,28 @@
+# Harmony B: /find receiver pipeline.
+#
+# Receives HTTP POST /find from Harmony A carrying the C-FIND query dataset.
+# Issues C-FIND to Orthanc via dicom_scu (non-streaming) and returns the full
+# result set as a standard HTTP response.
+
+[pipelines.find_pipeline]
+description = "HTTP POST /find -> C-FIND to Orthanc -> HTTP response back to Harmony A"
+networks = ["http_network"]
+endpoints = ["find_endpoint"]
+backends = ["orthanc_find"]
+middleware = []
+
+[endpoints.find_endpoint]
+service = "http"
+
+[endpoints.find_endpoint.options]
+path_prefix = "/find"
+
+[backends.orthanc_find]
+service = "dicom_scu"
+
+[backends.orthanc_find.options]
+aet = "ORTHANC"
+host = "127.0.0.1"
+port = 18043
+local_aet = "HARMONY_B"
+use_tls = false

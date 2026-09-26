@@ -1,0 +1,100 @@
+title = "Internal API Gateway"
+
+# backend.py is a local echo backend. It serves 13788 (inside this
+# example's 13700-13799 port_block) and logs every request it receives as a
+# REQUEST line in tmp/backend-requests.log. config.toml targets it directly,
+# so the test runs the committed config. hooks/tests.sh reads that log to
+# prove which requests Harmony forwarded, then exercises the rate limit.
+#
+# No case covers a client outside the ip_allow list. Harmony takes the
+# client IP only from the TCP peer address. It does not read
+# X-Forwarded-For. Every connection htest can make to the 127.0.0.1
+# listener arrives from 127.0.0.1, which the list allows. Another source
+# address needs a loopback alias (root on macOS) or a host network
+# interface, and private LAN ranges are allowed anyway. harmony-proxy's
+# own tests cover the deny path (AURA-2438): an ip_allow list is a
+# required gate, so a client outside it gets 403 whatever other rules
+# allow.
+[[service]]
+name = "backend"
+# -u keeps stdout unbuffered so the service log is complete on failure.
+command = ["python3", "-u", "backend.py", "13788", "tmp/backend-requests.log"]
+
+[service.readiness]
+http = "http://127.0.0.1:13788/health"
+timeout_secs = 15
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+# A TCP probe sends no HTTP request, so it does not use any of the rate
+# limit budget that hooks/tests.sh counts.
+tcp = "127.0.0.1:13700"
+timeout_secs = 30
+
+# ------------------------------------------------------------------------
+# Allowed requests from 127.0.0.1. Each body can only come from the
+# backend: it echoes the method and path it received under
+# "server": "http-internal-backend".
+# ------------------------------------------------------------------------
+
+[[test]]
+name = "GET on an allowed path is proxied to the backend"
+[test.request]
+url = "http://127.0.0.1:13700/api/items"
+[test.expect]
+status = 200
+body_contains = "http-internal-backend"
+body_matches = '"method":\s*"GET",\s*"path":\s*"/api/items"'
+
+[[test]]
+name = "DELETE is an allowed method here and is proxied to the backend"
+[test.request]
+url = "http://127.0.0.1:13700/api/items/1"
+method = "DELETE"
+[test.expect]
+status = 200
+body_contains = "http-internal-backend"
+body_matches = '"method":\s*"DELETE",\s*"path":\s*"/api/items/1"'
+
+# ------------------------------------------------------------------------
+# Denied requests. The policies middleware turns a path rule denial into
+# 403 Forbidden (AccessDenied). hooks/tests.sh checks that none of these
+# reached the backend.
+# ------------------------------------------------------------------------
+
+[[test]]
+name = "Path under /admin/ is blocked with 403"
+[test.request]
+url = "http://127.0.0.1:13700/admin/settings"
+[test.expect]
+status = 403
+body_not_contains = "http-internal-backend"
+
+[[test]]
+name = "Path under /internal/ is blocked with 403"
+[test.request]
+url = "http://127.0.0.1:13700/internal/metrics"
+[test.expect]
+status = 403
+body_not_contains = "http-internal-backend"
+
+# The http service routes every standard method (GET, HEAD, POST, PUT,
+# PATCH, DELETE, OPTIONS), so PATCH reaches the pipeline. The method_filter
+# policy rule allows only GET, POST, PUT and DELETE, so it denies PATCH
+# with 405. hooks/tests.sh checks the Harmony log names that rule and that
+# the backend never saw the request.
+[[test]]
+name = "PATCH is denied by the method policy with 405"
+[test.request]
+url = "http://127.0.0.1:13700/api/items/1"
+method = "PATCH"
+[test.expect]
+status = 405
+body_not_contains = "http-internal-backend"
+
+# The rate limit case (100 requests per 60 s, then 429) sends about 100
+# requests, so it runs in hooks/tests.sh rather than as [[test]] cases.
+[hooks]
+tests = "hooks/tests.sh"

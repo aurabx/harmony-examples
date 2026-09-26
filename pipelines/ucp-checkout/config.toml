@@ -1,22 +1,27 @@
 # ==============================================================================
 # UCP Checkout Example Configuration
 # ==============================================================================
-# This configuration demonstrates Universal Commerce Protocol (UCP) checkout
-# capability using Harmony as a UCP-compliant commerce gateway.
+# Harmony acts as a Universal Commerce Protocol (UCP) gateway in front of a
+# commerce backend that knows nothing about UCP. Each pipeline in pipelines/
+# serves one UCP route, translates the UCP request into the backend's own API
+# with a JOLT transform, and translates the backend's answer back into UCP.
 #
-# Features Demonstrated:
-# ✅ UCP profile discovery (capability advertisement)
-# ✅ Checkout session lifecycle (create, update, complete)
-# ✅ Cart calculations and totals
-# ✅ Payment handler negotiation
-# ✅ JOLT-based UCP schema transformations
-# ✅ RESTful UCP endpoints
+#   GET   /.well-known/ucp/profile             -> GET   /api/merchant
+#   POST  /v1/checkout/sessions                -> POST  /api/carts
+#   GET   /v1/checkout/sessions/{id}           -> GET   /api/carts/{id}
+#   PATCH /v1/checkout/sessions/{id}           -> PATCH /api/carts/{id}
+#   POST  /v1/checkout/sessions/{id}/complete  -> POST  /api/carts/{id}/checkout
+#
+# The commerce backend is commerce-server.py, a local stand-in. Start it
+# before Harmony:
+#   python3 commerce-server.py 13988
 #
 # UCP Specification: https://ucp.dev
 # ==============================================================================
 
 [proxy]
 name = "harmony-ucp-checkout"
+log_level = "debug"
 pipelines_path = "pipelines"
 transforms_path = "transforms"
 primary_provider = "local"
@@ -27,7 +32,6 @@ api = "https://api.runbeam.cloud"
 poll_interval_secs = 30
 
 [logging]
-log_level = "debug"
 log_to_file = true
 log_file_path = "./tmp/ucp_checkout.log"
 
@@ -37,28 +41,11 @@ log_file_path = "./tmp/ucp_checkout.log"
 
 [network.http_net]
 enable_wireguard = false
-interface = "eth0"
+interface = "wg0"
 
 [network.http_net.http]
-bind_address = "0.0.0.0"
-bind_port = 8085
-
-[network.management]
-enable_wireguard = false
-interface = "eth0"
-
-[network.management.http]
 bind_address = "127.0.0.1"
-bind_port = 9095
-
-# ==============================================================================
-# MANAGEMENT API
-# ==============================================================================
-
-[management]
-enabled = true
-base_path = "admin"
-network = "management"
+bind_port = 13900
 
 # ==============================================================================
 # STORAGE
@@ -77,18 +64,9 @@ path = "./tmp"
 [services.http]
 module = ""
 
-[services.echo]
-module = ""
-
-[services.management]
-module = ""
-
 # ==============================================================================
 # MIDDLEWARE TYPE REGISTRATIONS
 # ==============================================================================
-
-[middleware_types.passthru]
-module = ""
 
 [middleware_types.transform]
 module = ""
@@ -97,19 +75,19 @@ module = ""
 module = ""
 
 # ==============================================================================
-# BACKEND DEFINITIONS
+# BACKEND AND TARGET
 # ==============================================================================
 
-# Mock commerce backend (simulates a merchant's commerce system)
-[backends.commerce_backend]
-service = "echo"
+# Every pipeline sends its request to this backend. The request transforms
+# set the backend path, so the backend has no path_prefix.
+[backends.commerce_api]
+service = "http"
+target_ref = "commerce_backend"
 
-# ==============================================================================
-# TARGET DEFINITIONS
-# ==============================================================================
-
-[targets.mock_commerce]
+# The merchant's commerce system. By default this is the local stand-in,
+# commerce-server.py, on port 13988.
+[targets.commerce_backend]
 connection.host = "127.0.0.1"
-connection.port = 8888
+connection.port = 13988
 connection.protocol = "http"
 timeout_secs = 60

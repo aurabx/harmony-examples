@@ -1,19 +1,25 @@
 [
   {
+    "comment": "Harmony calls this spec with {\"data\": <request body>, \"context\": {...}} and forwards the output's data field, so the MCP JSON-RPC request sits at data. The tool name and its arguments become top-level HTTP request fields; jsonrpc, id and method are kept for response formatting.",
     "operation": "shift",
     "spec": {
-      "jsonrpc": "jsonrpc",
-      "id": "id",
-      "method": "method",
-      "params": {
-        "*": "params.&"
+      "data": {
+        "jsonrpc": "data.jsonrpc",
+        "id": "data.id",
+        "method": "data.method",
+        "params": {
+          "name": "data.tool",
+          "arguments": "data.parameters"
+        }
       }
     }
   },
   {
     "operation": "default",
     "spec": {
-      "jsonrpc": "2.0"
+      "data": {
+        "jsonrpc": "2.0"
+      }
     }
   }
 ]

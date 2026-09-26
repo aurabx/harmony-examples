@@ -1,19 +1,72 @@
 title = "Webhook to FHIR"
 
+# Host-side ports fit the pipeline's port_block (12100-12199 in pipelines.json).
+# The fhir_server target in config.toml points at htest's embedded webhook mock
+# on 12101, which records every JSON body Harmony forwards. The [[test]] cases
+# POST one fixture per webhook route. hooks/tests.sh then reads the mock's
+# /_htest/received list and checks each forwarded body is the FHIR resource
+# the route's JOLT spec should produce, with no raw webhook keys left over.
+# The transforms use fail_on_error = false, so a 2xx alone proves nothing: a
+# failing spec would silently forward the original webhook body.
+[[service]]
+name = "fhir-target"
+mock = "webhook"
+mock_port = 12101
+
+[service.readiness]
+http = "http://127.0.0.1:12101/_htest/received"
+timeout_secs = 10
+
 [harmony]
 config = "config.toml"
 
 [harmony.readiness]
-http = "http://127.0.0.1:8080/webhooks/patient"
+http = "http://127.0.0.1:12180/webhooks/patient"
 timeout_secs = 30
 
 [[test]]
-name = "POST /webhooks/patient returns 200 or 201"
+name = "POST /webhooks/patient with full_name returns 200 or 201"
 [test.request]
-url = "http://127.0.0.1:8080/webhooks/patient"
+url = "http://127.0.0.1:12180/webhooks/patient"
 method = "POST"
-body = '{"patientId": "123", "firstName": "John", "lastName": "Smith"}'
+body = '{"event_type":"patient.created","data":{"id":"wp-test-42","full_name":"John Smith","email":"john@example.com"}}'
 [test.request.headers]
 "Content-Type" = "application/json"
 [test.expect]
 status = [200, 201]
+
+[[test]]
+name = "POST /webhooks/patient with first_name/last_name returns 200 or 201"
+[test.request]
+url = "http://127.0.0.1:12180/webhooks/patient"
+method = "POST"
+body = '{"event":"patient.created","timestamp":"2024-01-15T10:30:00Z","data":{"id":"ext-12345","first_name":"Jane","last_name":"Citizen","email":"jane.citizen@example.com","phone":"+1-555-123-4567","dob":"1990-01-15","gender":"female"}}'
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+status = [200, 201]
+
+[[test]]
+name = "POST /webhooks/appointment returns 200 or 201"
+[test.request]
+url = "http://127.0.0.1:12180/webhooks/appointment"
+method = "POST"
+body = '{"event":"appointment.booked","data":{"id":"apt-67890","patient_id":"12345","practitioner_id":"dr-001","start_time":"2024-01-20T09:00:00Z","end_time":"2024-01-20T09:30:00Z","duration":30,"type":"General Consultation","status":"booked"}}'
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+status = [200, 201]
+
+[[test]]
+name = "POST /webhooks/lab returns 200 or 201"
+[test.request]
+url = "http://127.0.0.1:12180/webhooks/lab"
+method = "POST"
+body = '{"event":"lab.result.ready","data":{"id":"lab-99999","patient_id":"12345","test_code":"2339-0","test_name":"Glucose [Mass/volume] in Blood","value":95,"unit":"mg/dL","reference_range_low":70,"reference_range_high":100,"status":"final","interpretation":"N","collected_at":"2024-01-15T08:00:00Z","issued":"2024-01-15T14:30:00Z","lab_id":"lab-acme"}}'
+[test.request.headers]
+"Content-Type" = "application/json"
+[test.expect]
+status = [200, 201]
+
+[hooks]
+tests = "hooks/tests.sh"

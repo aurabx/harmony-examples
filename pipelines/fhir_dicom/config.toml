@@ -27,8 +27,8 @@ enable_wireguard = false
 interface = "wg0"
 
 [network.default.http]
-bind_address = "0.0.0.0"  # Listen on all interfaces
-bind_port = 8081          # Use port 8081
+bind_address = "127.0.0.1"  # Loopback only for the htest run
+bind_port = 11781           # Fits the fhir_dicom port_block (11700-11799)
 
 [network.management]
 # Management-only listener – used implicitly by the Management API
@@ -37,7 +37,7 @@ interface = "wg0"
 
 [network.management.http]
 bind_address = "127.0.0.1"  # Management connections only
-bind_port = 9091            # Management API port
+bind_port = 11791           # Management API port (fhir_dicom port_block)
 
 # ------------------------
 # Management API
@@ -116,6 +116,6 @@ module=""
 # Target Definitions
 #-------------------------
 [targets.orthanc]
-connection.host = "localhost"
-connection.port = 4242
+connection.host = "127.0.0.1"
+connection.port = 11742
 connection.protocol = "dicom"

@@ -1,10 +1,37 @@
 title = "DICOM Backend"
 
+# Orthanc backs the DICOM SCU so C-FIND / C-MOVE / C-STORE issued through
+# Harmony have a real PACS to talk to. htest owns the container lifecycle;
+# setup.sh only validates tools. Host-side ports fit the pipeline's
+# port_block (11200-11299 in pipelines.json), so container 4242/8042 map to
+# host 11242/11280.
+[[service]]
+name = "orthanc"
+docker_image = "orthancteam/orthanc:latest"
+docker_name = "harmony-dicom-backend-orthanc"
+docker_ports = ["11242:4242", "11280:8042"]
+# --add-host maps host.docker.internal to the host on Linux Docker, where
+# it is not built in (Docker Desktop already provides it).
+docker_args = ["--add-host=host.docker.internal:host-gateway"]
+
+[service.docker_env]
+ORTHANC__DICOM_AET = "ORTHANC"
+ORTHANC__OVERWRITE_INSTANCES = "true"
+ORTHANC__AUTHENTICATION_ENABLED = "false"
+# ORTHANC__DICOM_MODALITIES lets Orthanc address the Harmony SCU on the host
+# for any C-MOVE deliveries — host.docker.internal is the Docker Desktop
+# convenience name that resolves to the host on macOS and Windows.
+ORTHANC__DICOM_MODALITIES = '{"HARMONY":["HARMONY_SCU","host.docker.internal",11212]}'
+
+[service.readiness]
+http = "http://127.0.0.1:11280/system"
+timeout_secs = 60
+
 [harmony]
 config = "config.toml"
 
 [harmony.readiness]
-http = "http://127.0.0.1:8085/echo"
+http = "http://127.0.0.1:11285/"
 timeout_secs = 30
 
 [hooks]

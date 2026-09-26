@@ -141,6 +141,40 @@ fn check_expectations(
         );
     }
 
+    // Header contains — case-sensitive substring match on the FIRST value if
+    // a response header carries multiple values. Runs before any body check
+    // so a wrong content-type fails without also complaining about the body.
+    for (header_name, expected_substr) in &expect.header_contains {
+        match header_value_first(headers, header_name) {
+            None => {
+                return TestResult::fail(
+                    name,
+                    format!(
+                        "expected response header {:?} to be present with a value containing {:?}",
+                        header_name, expected_substr
+                    ),
+                    Some(status),
+                    duration_ms,
+                );
+            }
+            Some(actual) => {
+                if !actual.contains(expected_substr.as_str()) {
+                    return TestResult::fail(
+                        name,
+                        format!(
+                            "expected header {:?} to contain {:?} but got {:?}",
+                            header_name,
+                            expected_substr,
+                            truncate(&actual, 200)
+                        ),
+                        Some(status),
+                        duration_ms,
+                    );
+                }
+            }
+        }
+    }
+
     // Body contains
     if let Some(needle) = &expect.body_contains {
         if !body.contains(needle.as_str()) {
@@ -150,6 +184,35 @@ fn check_expectations(
                 Some(status),
                 duration_ms,
             );
+        }
+    }
+
+    // Body matches (regex) — pattern was validated at config parse time, so
+    // any error here is a bug in the validation layer. Compile once per call.
+    if let Some(pattern) = &expect.body_matches {
+        match regex::Regex::new(pattern) {
+            Err(e) => {
+                return TestResult::fail(
+                    name,
+                    format!("body_matches regex {:?} failed to compile at runtime: {}", pattern, e),
+                    Some(status),
+                    duration_ms,
+                );
+            }
+            Ok(re) => {
+                if !re.is_match(body) {
+                    return TestResult::fail(
+                        name,
+                        format!(
+                            "expected body to match regex {:?} but it didn't; body was {:?}",
+                            pattern,
+                            truncate(body, 200)
+                        ),
+                        Some(status),
+                        duration_ms,
+                    );
+                }
+            }
         }
     }
 
@@ -214,4 +277,111 @@ fn check_expectations(
     }
 
     TestResult::pass(name, status, duration_ms)
+}
+
+/// Look up a response header by name (case-insensitive) and return the FIRST
+/// value as a UTF-8 string. A header with multiple values contributes only its
+/// first entry, matching the documented semantics of `header_contains`.
+fn header_value_first(headers: &reqwest::header::HeaderMap, name: &str) -> Option<String> {
+    let key = reqwest::header::HeaderName::from_bytes(name.to_lowercase().as_bytes()).ok()?;
+    let value = headers.get(&key)?;
+    value.to_str().ok().map(|s| s.to_string())
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        s.to_string()
+    } else {
+        // Cut on a char boundary to avoid panics on multi-byte input.
+        let mut end = max;
+        while end > 0 && !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}...", &s[..end])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{ExpectConfig, StatusExpect};
+    use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+    use std::collections::HashMap;
+
+    fn empty_expect() -> ExpectConfig {
+        ExpectConfig {
+            status: StatusExpect::Any,
+            body_contains: None,
+            body_not_contains: None,
+            body_is_json: false,
+            json_pointer: None,
+            header_present: None,
+            body_matches: None,
+            header_contains: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn body_matches_passes_when_regex_matches() {
+        let mut expect = empty_expect();
+        expect.body_matches = Some("foo(bar)?".to_string());
+        let headers = HeaderMap::new();
+        let result = check_expectations("t", &expect, 200, "look: foobar!", &headers, 0);
+        assert!(result.passed, "expected pass, got: {:?}", result.failure_reason);
+    }
+
+    #[test]
+    fn body_matches_fails_when_regex_does_not_match() {
+        let mut expect = empty_expect();
+        expect.body_matches = Some("^ONLY_START$".to_string());
+        let headers = HeaderMap::new();
+        let result = check_expectations("t", &expect, 200, "no match here", &headers, 0);
+        assert!(!result.passed);
+        let reason = result.failure_reason.unwrap();
+        assert!(reason.contains("regex"), "unexpected reason: {}", reason);
+    }
+
+    #[test]
+    fn header_contains_passes_on_substring_match() {
+        let mut expect = empty_expect();
+        expect
+            .header_contains
+            .insert("Content-Type".to_string(), "json".to_string());
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            HeaderName::from_static("content-type"),
+            HeaderValue::from_static("application/json; charset=utf-8"),
+        );
+        let result = check_expectations("t", &expect, 200, "", &headers, 0);
+        assert!(result.passed, "expected pass, got: {:?}", result.failure_reason);
+    }
+
+    #[test]
+    fn header_contains_fails_on_missing_header() {
+        let mut expect = empty_expect();
+        expect
+            .header_contains
+            .insert("X-Trace-Id".to_string(), "abc".to_string());
+        let headers = HeaderMap::new();
+        let result = check_expectations("t", &expect, 200, "", &headers, 0);
+        assert!(!result.passed);
+        let reason = result.failure_reason.unwrap();
+        assert!(reason.contains("X-Trace-Id"), "unexpected reason: {}", reason);
+        assert!(reason.contains("present"), "unexpected reason: {}", reason);
+    }
+
+    #[test]
+    fn header_contains_fails_on_wrong_value() {
+        let mut expect = empty_expect();
+        expect
+            .header_contains
+            .insert("Content-Type".to_string(), "xml".to_string());
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            HeaderName::from_static("content-type"),
+            HeaderValue::from_static("application/json"),
+        );
+        let result = check_expectations("t", &expect, 200, "", &headers, 0);
+        assert!(!result.passed);
+    }
 }

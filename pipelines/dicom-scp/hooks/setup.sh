@@ -1,48 +1,34 @@
-#!/bin/bash
-# Start Orthanc (DICOM backend) and create a test DICOM file
-set -e
+#!/usr/bin/env bash
+# Setup for the DICOM SCP example.
+#
+# htest runs this hook BEFORE any service is started (including Orthanc), so
+# it only validates tools and creates the sample DICOM file. htest owns the
+# Orthanc container lifecycle via [[service]] in test.toml; tests.sh seeds
+# Orthanc after both the container and Harmony are up.
+set -euo pipefail
 
-ORTHANC_DICOM_PORT=4242
-ORTHANC_HTTP_PORT=8042
-ORTHANC_AET="ORTHANC"
+# HTEST_LIB is exported by htest.
+source "$HTEST_LIB"
+
 HARMONY_DIMSE_PORT=11112
 
-# Refuse to run when the DIMSE port is already held by another process.
-# Otherwise the SCU tools in tests.sh silently connect to that listener
-# instead of Harmony, and results reflect the wrong SCP. See AURA-2394.
-HOLDER=$(lsof -nP -iTCP:${HARMONY_DIMSE_PORT} -sTCP:LISTEN 2>/dev/null | awk 'NR>1 {printf "%s (pid %s)", $1, $2; exit}')
+require_tools echoscu findscu storescu getscu movescu python3 curl
+
+# Refuse to run when the Harmony DIMSE port is already held by another process.
+# Otherwise the SCU tools in tests.sh silently connect to that listener instead
+# of Harmony, and results reflect the wrong SCP. See AURA-2394.
+#
+# lsof exits 1 when nothing matches; under `set -e -o pipefail` that would kill
+# the hook. `|| true` at the tail keeps the pipeline's success status while
+# preserving the check's meaning (empty HOLDER means the port is free).
+HOLDER=$(lsof -nP -iTCP:${HARMONY_DIMSE_PORT} -sTCP:LISTEN 2>/dev/null | awk 'NR>1 {printf "%s (pid %s)", $1, $2; exit}' || true)
 if [ -n "$HOLDER" ]; then
-    echo "Port ${HARMONY_DIMSE_PORT} is already in use by ${HOLDER}." >&2
-    echo "Harmony cannot bind it; SCU calls in tests.sh would hit that process instead." >&2
-    echo "Stop or reconfigure the holder, then re-run." >&2
-    exit 1
+    fail "Port ${HARMONY_DIMSE_PORT} is already in use by ${HOLDER}. Harmony cannot bind it; SCU calls in tests.sh would hit that process instead. Stop or reconfigure the holder, then re-run."
 fi
 
-# Remove stale container
-docker rm -f harmony-orthanc-test 2>/dev/null || true
-
-# Start Orthanc
-docker run -d \
-  --name harmony-orthanc-test \
-  -p $ORTHANC_DICOM_PORT:4242 \
-  -p $ORTHANC_HTTP_PORT:8042 \
-  -e ORTHANC__DICOM_AET="$ORTHANC_AET" \
-  -e ORTHANC__OVERWRITE_INSTANCES=true \
-  -e ORTHANC__AUTHENTICATION_ENABLED=false \
-  -e "ORTHANC__DICOM_MODALITIES={\"HARMONY\":[\"HARMONY_SCU\",\"host.docker.internal\",11112]}" \
-  orthancteam/orthanc:latest > "$TMP_DIR/orthanc.log" 2>&1
-
-# Wait for Orthanc
-for i in {1..30}; do
-    if curl -s http://127.0.0.1:$ORTHANC_HTTP_PORT/system > /dev/null 2>&1; then
-        echo "Orthanc ready"
-        break
-    fi
-    [ $i -eq 30 ] && { echo "Orthanc did not start"; exit 1; }
-    sleep 1
-done
-
-# Create test DICOM file
+# Create a small OT test object for the C-STORE / C-FIND / C-GET / C-MOVE
+# cases. pydicom is a lightweight prerequisite already documented in the
+# example README.
 python3 - << 'PYEOF'
 import os, sys
 try:
@@ -68,9 +54,8 @@ try:
     print("Created test.dcm")
 except ImportError:
     print("pydicom not available, skipping DICOM file creation", file=sys.stderr)
+    sys.exit(1)
 PYEOF
 
-# Pre-load test data to Orthanc if file was created
-if [ -f "$TMP_DIR/test.dcm" ]; then
-    storescu -aec $ORTHANC_AET 127.0.0.1 $ORTHANC_DICOM_PORT "$TMP_DIR/test.dcm" > /dev/null 2>&1 || true
-fi
+[ -f "$TMP_DIR/test.dcm" ] || fail "test.dcm was not produced at $TMP_DIR/test.dcm"
+pass "test.dcm fixture ready"

@@ -1,0 +1,60 @@
+[
+  {
+    "comment": "Harmony calls this spec with {\"data\": <body>, \"context\": {...}}. The output's data field becomes the new body. Serves GET and PATCH on /v1/checkout/sessions/{id}. The session id is the cart id, captured from the request URI (a request with a query string is not supported). A PATCH body is mapped like a create body. A GET has no body, so data stays null.",
+    "operation": "shift",
+    "spec": {
+      "data": {
+        "line_items": {
+          "*": {
+            "id": "data.items[&1].line_ref",
+            "item": {
+              "id": "data.items[&2].sku",
+              "title": "data.items[&2].title",
+              "price": "data.items[&2].unit_price"
+            },
+            "quantity": "data.items[&1].qty"
+          }
+        },
+        "buyer": {
+          "email": "data.customer.email",
+          "first_name": "data.customer.fname",
+          "last_name": "data.customer.lname"
+        }
+      },
+      "context": {
+        "request_details": {
+          "uri": {
+            "/v1/checkout/sessions/*": {
+              "$(0,1)": "route.cart_id"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "comment": "Build the backend path /api/carts/{cart_id}.",
+    "operation": "modify-overwrite-beta",
+    "spec": {
+      "route": {
+        "uri": "=concat('/api/carts/',@(1,cart_id))"
+      }
+    }
+  },
+  {
+    "operation": "shift",
+    "spec": {
+      "data": "data",
+      "route": {
+        "uri": "context.target_details.uri"
+      }
+    }
+  },
+  {
+    "comment": "Keep data present for a GET, so the backend gets an empty body.",
+    "operation": "default",
+    "spec": {
+      "data": null
+    }
+  }
+]

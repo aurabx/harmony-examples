@@ -20,7 +20,7 @@ interface = "wg0"
 
 [network.http_net.http]
 bind_address = "127.0.0.1"
-bind_port = 8086
+bind_port = 13800
 
 # Logging
 [logging]
@@ -48,8 +48,10 @@ module = ""
 # ------------------------
 # Target Definitions
 #-------------------------
+# backend.py, a local JSON backend that logs what it receives. htest starts it
+# as a [[service]]. Point this at your own service in a real deployment.
 [targets.soap_backend]
 connection.host = "127.0.0.1"
-connection.port = 9000
+connection.port = 13888
 connection.protocol = "http"
 timeout_secs = 60

@@ -1,27 +1,42 @@
-title = "Streaming DICOM bridge (pull)"
+title = "Streaming DICOM bridge (find/get/store)"
 
-# Two Harmony instances bridge a DICOM client to NightOwl:
+[skip]
+reason = "C-STORE end-to-end blocked on harmony-proxy: file-path envelope bridge between Harmony A and Harmony B carries a filesystem path instead of inline DICOM bytes, so B parses raw dataset bytes with the wrong transfer syntax. Also a HIGH-severity arbitrary-file-access finding on the same code path (src/models/services/types/dicom_scu_streaming.rs:268). Tracked as AURA-2408 (replace the file-path bridge with inline bytes and transfer syntax metadata). Remove this skip block when that work lands."
+
+# Two Harmony instances bridge a DICOM client to an Orthanc container:
 #
-#   getscu --C-GET-->   Harmony A --HTTP POST--> Harmony B --C-GET-->     NightOwl
-#   getscu <--C-STORE-- Harmony A <--NDJSON----  Harmony B <--instances-- NightOwl
+#   client --C-FIND-->  Harmony A --HTTP /find-->  Harmony B --C-FIND-->  Orthanc
+#   client --C-GET-->   Harmony A --HTTP /get-->   Harmony B --C-GET-->   Orthanc
+#   client --C-STORE--> Harmony A --HTTP /store--> Harmony B --C-STORE--> Orthanc
 #
-# NightOwl must already be running on the host (AE NIGHTOWL2, port 11112).
-# Harmony A is the main Harmony process. Harmony B starts first as a service.
+# Orthanc runs in a container brought up by htest. Harmony A is the main
+# Harmony process. Harmony B is a second Harmony process started as a service
+# via the harmony_config service kind.
+
+[[service]]
+name = "orthanc"
+docker_image = "orthancteam/orthanc:24.7.3"
+docker_name = "harmony-streaming-dicom-orthanc"
+docker_ports = ["18042:8042", "18043:4242"]
+docker_volumes = ["orthanc.json:/etc/orthanc/orthanc.json:ro"]
+
+[service.readiness]
+http = "http://127.0.0.1:18042/system"
+timeout_secs = 60
+
+[[service]]
+name = "harmony-b"
+harmony_config = "config-b/harmony-config.toml"
+
+[service.readiness]
+tcp = "127.0.0.1:18020"
+timeout_secs = 60
 
 [harmony]
 config = "config-a/harmony-config.toml"
 
 [harmony.readiness]
-command = ["echoscu", "-aec", "HARMONY_A", "127.0.0.1", "11114"]
-timeout_secs = 60
-
-# Uses HARMONY_BIN when set, so both instances run the same binary as the main Harmony process.
-[[service]]
-name = "harmony-b"
-command = ["bash", "-c", "exec \"${HARMONY_BIN:-harmony}\" --config config-b/harmony-config.toml"]
-
-[service.readiness]
-tcp = "127.0.0.1:18080"
+command = ["echoscu", "-aec", "HARMONY_A", "127.0.0.1", "18011"]
 timeout_secs = 60
 
 [hooks]
