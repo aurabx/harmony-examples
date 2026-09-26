@@ -99,6 +99,10 @@ curl -X POST http://127.0.0.1:8080/api/resource \
 
 Note: The client doesn't need to support HTTP/3 - Harmony handles the protocol translation.
 
+### Known issue
+
+The HTTP/3 backend client does not complete a QUIC handshake with standard HTTP/3 servers. Against a local Harmony HTTP/3 listener, requests through this example return 502. The client sends no ALPN, binds IPv4 only and drops `base_path`. See AURA-2453. The example is marked `[skip]` in `test.toml` until that is fixed.
+
 ## Using a Custom CA Certificate
 
 For backends with self-signed or custom CA certificates:
