@@ -1,0 +1,14 @@
+title = "Santa's Workshop"
+
+[skip]
+reason = "Illustrative example, not a supported pipeline"
+
+# Every target is a fictional *.northpole.internal host, so there is no
+# behaviour to assert. The config is still expected to load:
+# harmony --validate-config --config config.toml
+
+[harmony]
+config = "config.toml"
+
+[harmony.readiness]
+tcp = "127.0.0.1:2512"
