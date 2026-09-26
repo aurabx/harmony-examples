@@ -3,7 +3,7 @@
 /// Handles starting/stopping Harmony, background services (local processes and Docker
 /// containers), and ensures cleanup happens even on panic or early exit via RAII guards.
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 use anyhow::{Context, Result};
 use tokio::process::{Child, Command};
@@ -48,6 +48,21 @@ impl ManagedProcess {
 
     pub fn id(&self) -> Option<u32> {
         self.child.as_ref().and_then(|c| c.id())
+    }
+
+    /// Return the exit status if the process has already exited, without blocking.
+    ///
+    /// `Ok(None)` means the process is still running. Readiness polling calls
+    /// this so a service that dies at startup (for example because its port is
+    /// taken) fails the run instead of being masked by another listener.
+    pub fn try_wait(&mut self) -> Result<Option<ExitStatus>> {
+        let child = self
+            .child
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("Process '{}' has already been killed", self.name))?;
+        child
+            .try_wait()
+            .with_context(|| format!("Failed to check whether process '{}' is running", self.name))
     }
 
     /// Force-kill the process with SIGKILL and wait for it to be reaped.
@@ -282,6 +297,22 @@ impl RunningService {
             RunningService::Container(c) => &c.name,
         }
     }
+
+    /// The local child process behind this service, if it has one.
+    ///
+    /// Docker containers return `None`: the `docker run -d` client exits as
+    /// soon as the container starts, so there is no child to watch.
+    pub fn process_mut(&mut self) -> Option<&mut ManagedProcess> {
+        match self {
+            RunningService::Process(p) => Some(p),
+            RunningService::Container(_) => None,
+        }
+    }
+}
+
+/// Log file that captures a service's stdout and stderr.
+pub fn service_log_path(tmp_dir: &Path, service_name: &str) -> PathBuf {
+    tmp_dir.join(format!("{}.log", service_name))
 }
 
 pub async fn start_service(
@@ -300,7 +331,7 @@ pub async fn start_service(
             );
         }
 
-        let log_path = tmp_dir.join(format!("{}.log", service.name));
+        let log_path = service_log_path(tmp_dir, &service.name);
         let mut cmd = Command::new(harmony_bin);
         cmd.arg("--config")
             .arg(&config_path)
@@ -316,7 +347,7 @@ pub async fn start_service(
             .docker_name
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("Service '{}' has docker_image but no docker_name", service.name))?;
-        let log_path = tmp_dir.join(format!("{}.log", service.name));
+        let log_path = service_log_path(tmp_dir, &service.name);
         let resolved_volumes: Vec<String> = service
             .docker_volumes
             .iter()
@@ -349,7 +380,7 @@ pub async fn start_service(
         // Ensure workdir exists.
         tokio::fs::create_dir_all(&workdir).await?;
 
-        let log_path = tmp_dir.join(format!("{}.log", service.name));
+        let log_path = service_log_path(tmp_dir, &service.name);
         let mut cmd = Command::new(&argv[0]);
         cmd.args(&argv[1..])
             .current_dir(&workdir)
