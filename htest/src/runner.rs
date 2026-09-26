@@ -683,9 +683,9 @@ command = ["./server"]
             "got: {}",
             msg
         );
-
+        // No "released port is free" check: tests run in parallel and
+        // another one can take the ephemeral port as soon as it is dropped.
         drop(listener);
-        ensure_port_free(port, "service 'backend'").expect("a released port is free");
     }
 
     /// A scratch pipeline directory holding only a `test.toml`. Removed on drop.
