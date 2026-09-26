@@ -1,5 +1,11 @@
 title = "HTTP/3 Listener"
 
+# The python file server is the plain HTTP backend. setup.sh writes the
+# data.json it serves and generates the QUIC certificate when certs/ is
+# empty. All ports sit in this example's 12800-12899 port_block:
+#   12800 TCP  Harmony HTTP/1.1 listener
+#   12801 UDP  Harmony HTTP/3 (QUIC) listener
+#   12802 TCP  backend
 [[service]]
 name = "backend"
 command = ["python3", "-m", "http.server", "12802"]
@@ -16,13 +22,16 @@ config = "config.toml"
 http = "http://127.0.0.1:12800/api"
 timeout_secs = 30
 
+# The same pipeline serves both listeners. This case covers the TCP path.
+# hooks/tests.sh covers the HTTP/3 path with curl --http3-only.
 [[test]]
-name = "GET /api returns 200 over HTTP/1.1 or HTTP/2"
+name = "GET /api/data.json over HTTP/1.1 returns the backend body"
 [test.request]
-url = "http://127.0.0.1:12800/api"
+url = "http://127.0.0.1:12800/api/data.json"
 [test.expect]
 status = 200
-
+body_contains = '"source":"http3-listener-backend"'
 
 [hooks]
 setup = "hooks/setup.sh"
+tests = "hooks/tests.sh"
