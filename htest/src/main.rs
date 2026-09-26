@@ -52,10 +52,15 @@ enum Commands {
         #[arg(long)]
         keep_going: bool,
 
-        /// Reject any test whose `status` list mixes a 2xx with a 4xx or 5xx.
-        /// Validation happens before any service starts.
-        #[arg(long)]
+        /// Strict mode is on by default. It rejects any test whose `status`
+        /// list mixes a 2xx with a 4xx or 5xx, before any service starts.
+        /// This flag is accepted so existing commands keep working.
+        #[arg(long, conflicts_with = "no_strict")]
         strict: bool,
+
+        /// Turn strict mode off.
+        #[arg(long)]
+        no_strict: bool,
 
         /// Emit a machine-readable JSON array of per-pipeline results instead
         /// of the human batch summary. Only meaningful with --all.
@@ -96,7 +101,8 @@ async fn main() -> ExitCode {
 
         Commands::Lint => run_lint(&examples_dir),
 
-        Commands::Run { pipeline_id, all, keep_going, strict, json } => {
+        Commands::Run { pipeline_id, all, keep_going, strict: _, no_strict, json } => {
+            let strict = !no_strict;
             if all {
                 // Always continue past failures when running all — the batch summary
                 // shows the full picture. --keep-going has no effect here.
@@ -222,6 +228,30 @@ fn list_entry_json(id: &str, skipped: bool, skip_reason: Option<&str>) -> serde_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parsed_no_strict(args: &[&str]) -> Result<bool, clap::Error> {
+        let cli = Cli::try_parse_from(args)?;
+        match cli.command {
+            Commands::Run { no_strict, .. } => Ok(no_strict),
+            _ => panic!("expected the run subcommand"),
+        }
+    }
+
+    #[test]
+    fn run_is_strict_by_default() {
+        assert!(!parsed_no_strict(&["htest", "run", "--all"]).unwrap());
+        assert!(!parsed_no_strict(&["htest", "run", "--all", "--strict"]).unwrap());
+    }
+
+    #[test]
+    fn no_strict_turns_strict_mode_off() {
+        assert!(parsed_no_strict(&["htest", "run", "basic-echo", "--no-strict"]).unwrap());
+    }
+
+    #[test]
+    fn strict_and_no_strict_conflict() {
+        assert!(parsed_no_strict(&["htest", "run", "--all", "--strict", "--no-strict"]).is_err());
+    }
 
     #[test]
     fn list_entry_json_marks_skip_and_carries_reason() {

@@ -147,9 +147,10 @@ jobs:
         working-directory: harmony-examples
         run: ./htest/target/release/htest lint
 
-      - name: htest run --all --strict
+      # Strict mode is the default.
+      - name: htest run --all
         working-directory: harmony-examples
-        run: ./htest/target/release/htest run --all --strict
+        run: ./htest/target/release/htest run --all
 
       - name: Upload pipeline logs
         if: failure()
