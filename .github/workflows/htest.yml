@@ -1,0 +1,161 @@
+name: htest
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      harmony_ref:
+        description: harmony-proxy (aurabx/harmony) branch, tag or SHA to test against
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  htest-unit:
+    name: htest unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: htest -> target
+
+      - name: cargo test
+        working-directory: htest
+        run: cargo test --locked
+
+  pipelines:
+    name: Pipeline tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # The harmony-proxy fixes these tests rely on may live on a branch other
+      # than main. Set the HARMONY_PROXY_REF repository variable to point
+      # push and pull_request runs at that branch without editing this file.
+      # A manual run can override both with the harmony_ref input.
+      HARMONY_PROXY_REF: ${{ inputs.harmony_ref || vars.HARMONY_PROXY_REF || 'main' }}
+      # htest builds harmony-proxy itself (cargo build, debug) from this path.
+      HARMONY_PROXY_DIR: ${{ github.workspace }}/harmony-proxy
+      HARMONY_EXAMPLES_DIR: ${{ github.workspace }}/harmony-examples
+      # Pinned static curl build. Ubuntu's curl has no HTTP/3, which the
+      # http3-listener hooks need for `curl --http3-only`. SHA256 is the
+      # release asset digest published by GitHub for this exact file.
+      STATIC_CURL_VERSION: "8.22.0"
+      STATIC_CURL_SHA256: dfb02460ba2abe513087538f12a3cf79b74b64a5ea3787ce8ac0cdb11251f884
+    steps:
+      - name: Check out harmony-examples
+        uses: actions/checkout@v4
+        with:
+          path: harmony-examples
+
+      - name: Check out harmony-proxy (${{ env.HARMONY_PROXY_REF }})
+        uses: actions/checkout@v4
+        with:
+          repository: aurabx/harmony
+          ref: ${{ env.HARMONY_PROXY_REF }}
+          path: harmony-proxy
+
+      # Same toolchain source as harmony-proxy's own release workflow.
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            harmony-proxy -> target
+            harmony-examples/htest -> target
+
+      - name: Install test tools
+        # dcmtk: echoscu/findscu/getscu/movescu/storescu/dcmdump in DICOM hooks
+        # and readiness probes. nc: dicom_to_dicomweb. lsof: htest port checks
+        # and setup hooks. zip/unzip/jq/openssl: JMIX, DICOM and HTTP/3 hooks.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            dcmtk jq openssl zip unzip netcat-openbsd lsof
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python packages
+        # pydicom builds DICOM fixtures and checks retrieved files
+        # (cstore-filesystem, dicom-scp, dicomweb, htest/hooks/verify_retrieval.py).
+        run: python3 -m pip install pydicom==3.0.1
+
+      - name: Install HTTP/3-capable curl
+        run: |
+          dest="$RUNNER_TEMP/curl-h3"
+          mkdir -p "$dest"
+          archive="$RUNNER_TEMP/curl-h3.tar.xz"
+          curl -fsSL -o "$archive" \
+            "https://github.com/stunnel/static-curl/releases/download/${STATIC_CURL_VERSION}/curl-linux-x86_64-musl-${STATIC_CURL_VERSION}.tar.xz"
+          echo "${STATIC_CURL_SHA256}  ${archive}" | sha256sum -c -
+          tar -xJf "$archive" -C "$dest" curl
+          "$dest/curl" --version
+          echo "$dest" >> "$GITHUB_PATH"
+
+      - name: Verify test tools
+        # Fail here, not deep inside a hook, when a tool is missing. The
+        # http3-listener hook needs HTTP3 in the Features line of the first
+        # curl on PATH.
+        run: |
+          for tool in curl python3 jq openssl zip unzip nc lsof docker \
+                      echoscu findscu getscu movescu storescu dcmdump; do
+            command -v "$tool" || { echo "::error::$tool not found on PATH"; exit 1; }
+          done
+          curl --version
+          if ! curl --version | grep -q HTTP3; then
+            echo "::error::curl on PATH ($(command -v curl)) has no HTTP/3 support"
+            exit 1
+          fi
+          python3 -c 'import pydicom; print("pydicom", pydicom.__version__)'
+          docker version
+
+      - name: Pull Docker images used by tests
+        # Pulling up front keeps registry delays out of per-service readiness
+        # timeouts and makes pull failures easy to spot.
+        working-directory: harmony-examples
+        run: |
+          grep -h '^docker_image' pipelines/*/test.toml | cut -d'"' -f2 | sort -u |
+            xargs -r -n1 docker pull
+
+      - name: Build harmony-proxy
+        # htest runs this same build before testing. Running it here first
+        # keeps compile output and time separate from test output.
+        working-directory: harmony-proxy
+        run: cargo build
+
+      - name: Build htest
+        working-directory: harmony-examples/htest
+        run: cargo build --release --locked
+
+      - name: htest lint
+        working-directory: harmony-examples
+        run: ./htest/target/release/htest lint
+
+      - name: htest run --all --strict
+        working-directory: harmony-examples
+        run: ./htest/target/release/htest run --all --strict
+
+      - name: Upload pipeline logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: htest-pipeline-logs
+          path: harmony-examples/pipelines/*/tmp/
+          if-no-files-found: ignore
+          retention-days: 14
