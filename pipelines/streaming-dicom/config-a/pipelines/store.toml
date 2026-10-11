@@ -1,11 +1,12 @@
 # Harmony A: C-STORE pipeline.
 #
 # Receives C-STORE on the shared SCP port 18011 and forwards each instance
-# via HTTP POST to Harmony B's /store endpoint as NDJSON. Harmony B issues
-# one C-STORE per instance to Orthanc.
+# via HTTP POST to Harmony B's /store endpoint. The dicom_to_http middleware
+# makes the DICOM Part 10 file the request body. Harmony B issues one C-STORE
+# per instance to Orthanc.
 
 [pipelines.store_pipeline]
-description = "C-STORE: client -> Harmony A -> Harmony B /store (NDJSON stream) -> Orthanc"
+description = "C-STORE: client -> Harmony A -> Harmony B /store (DICOM Part 10 body) -> Orthanc"
 networks = ["dicom_network"]
 endpoints = ["store_scp"]
 backends = ["harmony_b_store"]
