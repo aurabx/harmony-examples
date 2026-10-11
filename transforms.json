@@ -11,7 +11,7 @@
   },
   "fhir-to-dicom-params": {
     "name": "FHIR to DICOM Parameters",
-    "description": "Transform FHIR ImagingStudy to DICOM query parameters for C-FIND operations",
+    "description": "Transform FHIR ImagingStudy search parameters to a DICOM C-FIND identifier. It does not choose the operation: an earlier step, such as a metadata_transform that sets command, must select C-FIND",
     "categories": [
       "FHIR",
       "DICOM"
