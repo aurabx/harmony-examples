@@ -6,7 +6,10 @@
 # 2. Baseline: C-GET the study directly from Orthanc, verify byte-level.
 # 3. C-FIND through Harmony A (informational — DIMSE status is reported).
 # 4. C-GET the study through Harmony A and verify byte-level.
-# 5. C-STORE the study through Harmony A and assert Orthanc's instance count
+# 5. POST a file path to Harmony B's /store and assert it is rejected and
+#    nothing reaches Orthanc. Then POST the same file's bytes and assert it
+#    is stored.
+# 6. C-STORE the study through Harmony A and assert Orthanc's instance count
 #    grew by the expected amount.
 #
 # All output files land under $TMP_DIR (tmp/): retrieved-direct/,
@@ -117,26 +120,77 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 5. C-STORE through Harmony A
+# Empty Orthanc before the store checks
 # ---------------------------------------------------------------------------
-# Orthanc's default behaviour is to reject a duplicate SOPInstanceUID, so
-# re-pushing the seeded study would leave the count unchanged. Delete every
-# instance first, then push through Harmony A, then check the count reached
-# EXPECTED_INSTANCES.
-echo "== C-STORE through Harmony A"
-if ! curl -sf -X DELETE "$ORTHANC_HTTP_BASE/instances" -H 'accept: */*' >/dev/null; then
-    # /instances DELETE is not universally supported; fall back to iterating.
-    ids=$(curl -sf "$ORTHANC_HTTP_BASE/instances" | jq -r '.[]' 2>/dev/null || true)
-    for id in $ids; do
-        curl -sf -X DELETE "$ORTHANC_HTTP_BASE/instances/$id" >/dev/null || true
-    done
-fi
+# A second store of an instance Orthanc already holds leaves the count
+# unchanged, so a count can only show a store when Orthanc starts empty.
+# empty_orthanc deletes every instance and sets pre_store to the count left.
+empty_orthanc() {
+    if ! curl -sf -X DELETE "$ORTHANC_HTTP_BASE/instances" -H 'accept: */*' >/dev/null; then
+        # /instances DELETE is not universally supported; fall back to iterating.
+        local ids id
+        ids=$(curl -sf "$ORTHANC_HTTP_BASE/instances" | jq -r '.[]' 2>/dev/null || true)
+        for id in $ids; do
+            curl -sf -X DELETE "$ORTHANC_HTTP_BASE/instances/$id" >/dev/null || true
+        done
+    fi
+    sleep 1
+    pre_store=$(orthanc_count "$ORTHANC_HTTP_BASE")
+    if [[ "$pre_store" -ne 0 ]]; then
+        echo "WARNING: Orthanc still holds $pre_store instances after purge; using relative check."
+    fi
+}
+
+echo "== Empty Orthanc"
+empty_orthanc
+
+# ---------------------------------------------------------------------------
+# 5. Harmony B must not read a file that a request names (AURA-2408)
+# ---------------------------------------------------------------------------
+# The path is a valid instance that Harmony B can read. If Harmony B opened
+# it, the request would succeed and the instance would appear in Orthanc.
+echo "== POST a file path to Harmony B /store"
+named_file=$(cd "$(dirname "$(first_study_file)")" && pwd)/$(basename "$(first_study_file)")
+path_status=$(curl -s -o "$TMP_DIR/store-path.log" -w '%{http_code}' \
+    -X POST "$HARMONY_B_HTTP_BASE/store" \
+    -H 'content-type: application/json' -H 'x-dimse-op: store' \
+    --data "$(jq -n --arg file "$named_file" '{file: $file}')")
 sleep 1
-pre_store=$(orthanc_count "$ORTHANC_HTTP_BASE")
-if [[ "$pre_store" -ne 0 ]]; then
-    echo "WARNING: Orthanc still holds $pre_store instances after purge; using relative check."
+after_path=$(orthanc_count "$ORTHANC_HTTP_BASE")
+# Only a 4xx or 5xx answer shows that Harmony B saw the request and refused
+# it. curl prints 000 when it could not connect.
+if [[ ! "$path_status" =~ ^[45][0-9][0-9]$ ]]; then
+    report_fail "Harmony B answered $path_status to a store request that names a file path, expected a 4xx or 5xx (see tmp/store-path.log)"
+elif [[ "$after_path" -ne "$pre_store" ]]; then
+    report_fail "Orthanc holds $after_path instances after a store request that names a file path, expected $pre_store"
+else
+    pass "Harmony B rejects a store request that names a file path (HTTP $path_status)"
 fi
 
+# Control: the same file sent as the request body is stored. This shows the
+# request above was refused for naming a path and not because /store is down.
+echo "== POST the file's bytes to Harmony B /store"
+bytes_status=$(curl -s -o "$TMP_DIR/store-bytes.log" -w '%{http_code}' \
+    -X POST "$HARMONY_B_HTTP_BASE/store" \
+    -H 'content-type: application/dicom' -H 'x-dimse-op: store' \
+    --data-binary "@$named_file")
+sleep 1
+after_bytes=$(orthanc_count "$ORTHANC_HTTP_BASE")
+if [[ "$bytes_status" != 2* ]] || ! grep -q '"success":true' "$TMP_DIR/store-bytes.log"; then
+    report_fail "Harmony B did not store a DICOM file sent as the request body (HTTP $bytes_status, see tmp/store-bytes.log)"
+elif [[ "$after_bytes" -ne $(( pre_store + 1 )) ]]; then
+    report_fail "Orthanc holds $after_bytes instances after one direct store, expected $(( pre_store + 1 ))"
+else
+    pass "Harmony B stores a DICOM file sent as the request body"
+fi
+
+# ---------------------------------------------------------------------------
+# 6. C-STORE through Harmony A
+# ---------------------------------------------------------------------------
+# The control above left one instance of the study in Orthanc. Remove it so
+# the count below covers every instance sent through Harmony A.
+echo "== C-STORE through Harmony A"
+empty_orthanc
 if storescu -v +sd +r -aec "$HARMONY_A_AET" -aet "$CALLING_AET" \
         "$HARMONY_A_HOST" "$HARMONY_A_PORT" "$STUDY_DIR" \
         >"$TMP_DIR/cstore-harmony.log" 2>&1; then

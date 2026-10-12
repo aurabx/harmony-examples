@@ -16,6 +16,9 @@ HARMONY_A_HOST=127.0.0.1
 HARMONY_A_PORT=18011
 HARMONY_A_AET=HARMONY_A
 
+# This must match config-b/harmony-config.toml.
+HARMONY_B_HTTP_BASE=http://127.0.0.1:18020
+
 CALLING_AET=TEST_SCU
 STUDY_DIR="${STUDY_DIR:-$PIPELINE_DIR/../../samples/dicom/study_1}"
 
