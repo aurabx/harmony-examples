@@ -4,7 +4,9 @@
 # HTEST_LIB provides pass, fail, require_tools, study_uid, wait_for_http and
 # orthanc_count. Anything below is streaming-dicom-only.
 
-# Orthanc runs as a docker service brought up by htest. Ports must match test.toml.
+# Orthanc runs as a docker service brought up by htest. Ports and the
+# container name must match test.toml.
+ORTHANC_CONTAINER=harmony-streaming-dicom-orthanc
 ORTHANC_HOST=127.0.0.1
 ORTHANC_DIMSE_PORT=18043
 ORTHANC_HTTP_PORT=18042

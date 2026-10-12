@@ -8,7 +8,7 @@ set -euo pipefail
 source "$HTEST_LIB"
 source "$(dirname "$0")/common.sh"
 
-require_tools echoscu findscu storescu getscu dcmdump python3 curl jq
+require_tools echoscu findscu storescu getscu dcmdump python3 curl jq docker
 
 python3 -c 'import pydicom' 2>/dev/null || fail "python3 module pydicom not found (pip install pydicom)"
 
