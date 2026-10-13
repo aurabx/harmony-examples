@@ -28,6 +28,9 @@ report_fail() { printf 'FAIL: %s\n' "$*" >&2; FAILED=1; }
 
 STUDY_UID=$(study_uid_from_file "$(first_study_file)")
 EXPECTED_INSTANCES=$(count_study_files)
+# Empty for an uncompressed study. Left unquoted where it is used so that an
+# empty value adds no argument.
+STORESCU_PROPOSAL=$(storescu_proposal)
 echo "StudyInstanceUID: $STUDY_UID"
 echo "Sample instance count: $EXPECTED_INSTANCES"
 
@@ -45,7 +48,7 @@ fi
 #    the loop). setup.sh runs before Orthanc is up, so seeding happens here.
 # ---------------------------------------------------------------------------
 echo "== Seed Orthanc with the sample study"
-if ! storescu +sd +r -aec "$ORTHANC_AET" -aet "$CALLING_AET" \
+if ! storescu $STORESCU_PROPOSAL +sd +r -aec "$ORTHANC_AET" -aet "$CALLING_AET" \
         "$ORTHANC_HOST" "$ORTHANC_DIMSE_PORT" "$STUDY_DIR" \
         >"$TMP_DIR/seed.log" 2>&1; then
     fail "Direct C-STORE to Orthanc failed (see tmp/seed.log). Cannot proceed."
@@ -194,7 +197,7 @@ fi
 # the count below covers every instance sent through Harmony A.
 echo "== C-STORE through Harmony A"
 empty_orthanc
-if storescu -v +sd +r -aec "$HARMONY_A_AET" -aet "$CALLING_AET" \
+if storescu -v $STORESCU_PROPOSAL +sd +r -aec "$HARMONY_A_AET" -aet "$CALLING_AET" \
         "$HARMONY_A_HOST" "$HARMONY_A_PORT" "$STUDY_DIR" \
         >"$TMP_DIR/cstore-harmony.log" 2>&1; then
     sleep 1
@@ -227,7 +230,7 @@ elif echoscu -aec "$ORTHANC_AET" -aet "$CALLING_AET" \
         "$ORTHANC_HOST" "$ORTHANC_DIMSE_PORT" >"$TMP_DIR/echoscu-orthanc-down.log" 2>&1; then
     report_fail "Orthanc still answers C-ECHO after docker stop, so a failed store cannot be tested"
 else
-    storescu -v -aec "$HARMONY_A_AET" -aet "$CALLING_AET" \
+    storescu -v $STORESCU_PROPOSAL -aec "$HARMONY_A_AET" -aet "$CALLING_AET" \
         "$HARMONY_A_HOST" "$HARMONY_A_PORT" "$(first_study_file)" \
         >"$store_log" 2>&1
     echo "storescu exit code: $?"
