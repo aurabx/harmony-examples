@@ -10,7 +10,8 @@ to its own directory and replaced if it already exists:
   study_large     512x512 16-bit CT instances and one multi-frame instance,
                   Explicit VR Little Endian
   study_jpeg      the same kind of images in JPEG Lossless (Process 14, SV1)
-  study_jpeg2000  the same kind of images in JPEG 2000 Lossless
+  study_jpeg2000  the CT instances only, in JPEG 2000 Lossless, declared as
+                  16 bits stored to match the codestream
   study_rle       the same kind of images in RLE Lossless
   study_private   small CT instances with private tags and nested sequences
 
@@ -117,6 +118,18 @@ def add_image(dataset: Dataset, name: str, frames: int, rows: int, columns: int)
     dataset["PixelData"].VR = "OW"
 
 
+def declare_all_bits_stored(dataset: Dataset) -> None:
+    """Declare that every allocated bit is stored.
+
+    `gdcmconv --j2k` writes a codestream whose precision is BitsAllocated,
+    whatever BitsStored says. A PACS that decodes the image reads the
+    precision from the codestream and rewrites BitsStored to match, so a
+    header that says 12 would not survive a transcoding.
+    """
+    dataset.BitsStored = dataset.BitsAllocated
+    dataset.HighBit = dataset.BitsAllocated - 1
+
+
 def ct_instance(study: str, series: int, instance: int, size: int) -> Dataset:
     dataset = base_dataset(study, series, instance, CT_IMAGE_STORAGE)
     dataset.Modality = "CT"
@@ -191,10 +204,18 @@ def add_private_and_nested(dataset: Dataset, instance: int) -> None:
 
 
 def image_study(study: str) -> list[tuple[str, Dataset]]:
-    """Two series: three 512x512 CT slices and one multi-frame instance."""
+    """Two series: three 512x512 CT slices and one multi-frame instance.
+
+    study_jpeg2000 has no multi-frame instance. Orthanc adds Shared and
+    Per-Frame Functional Groups Sequences to a multi-frame JPEG 2000 instance
+    when it transcodes it, so such an instance never comes back equal to its
+    source and cannot serve as a comparison fixture.
+    """
     instances = [
         (f"series_1/CT.1.{number}.dcm", ct_instance(study, 1, number, 512)) for number in (1, 2, 3)
     ]
+    if study == "study_jpeg2000":
+        return instances
     frames = 5 if study == "study_large" else 3
     instances.append(("series_2/MF.2.1.dcm", multiframe_instance(study, 2, 1, frames, 512)))
     return instances
@@ -230,6 +251,8 @@ def write_study(output_dir: pathlib.Path, study: str, instances: list[tuple[str,
     for relative_path, dataset in instances:
         path = study_dir / relative_path
         path.parent.mkdir(parents=True, exist_ok=True)
+        if study == "study_jpeg2000":
+            declare_all_bits_stored(dataset)
         dataset.save_as(path, enforce_file_format=True)
         if command is not None:
             compress(command, path)
