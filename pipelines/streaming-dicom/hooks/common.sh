@@ -41,3 +41,19 @@ first_study_file() {
 count_study_files() {
     find "$STUDY_DIR" -type f -iname '*.dcm' | wc -l | tr -d ' '
 }
+
+# storescu_proposal: print the storescu option that proposes the transfer
+# syntax of the sample study, or nothing for an uncompressed study. storescu
+# proposes only uncompressed transfer syntaxes by default and cannot send a
+# compressed file over them.
+storescu_proposal() {
+    local syntax
+    syntax=$(dcmdump -M +P TransferSyntaxUID "$(first_study_file)" | sed -E 's/.*=([A-Za-z0-9_]+).*/\1/')
+    case "$syntax" in
+        JPEGLossless) echo "--propose-lossless" ;;
+        JPEG2000LosslessOnly) echo "--propose-j2k-lossless" ;;
+        RLELossless) echo "--propose-rle" ;;
+        LittleEndianExplicit|LittleEndianImplicit) ;;
+        *) fail "No storescu proposal is known for the sample transfer syntax '$syntax'" ;;
+    esac
+}
