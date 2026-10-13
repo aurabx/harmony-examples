@@ -26,9 +26,9 @@ if [ -n "$HOLDER" ]; then
     fail "Port ${HARMONY_DIMSE_PORT} is already in use by ${HOLDER}. Harmony cannot bind it; SCU calls in tests.sh would hit that process instead. Stop or reconfigure the holder, then re-run."
 fi
 
-# Create a small OT test object for the C-STORE / C-FIND / C-GET / C-MOVE
-# cases. pydicom is a lightweight prerequisite already documented in the
-# example README.
+# Create two small OT test objects. test.dcm is seeded into Orthanc for the
+# C-FIND / C-GET / C-MOVE cases. store.dcm is for the C-STORE case. pydicom is
+# a lightweight prerequisite already documented in the example README.
 python3 - << 'PYEOF'
 import os, sys
 try:
@@ -52,10 +52,19 @@ try:
     tmp = os.environ.get("TMP_DIR", "./tmp")
     ds.save_as(f"{tmp}/test.dcm", write_like_original=False)
     print("Created test.dcm")
+
+    # A second instance of the same series. tests.sh never seeds it into
+    # Orthanc. It sends it through Harmony, so Orthanc can only hold it if
+    # Harmony forwarded the C-STORE.
+    ds.SOPInstanceUID = "1.2.3.4.5.6.7.8.10"
+    ds.file_meta.MediaStorageSOPInstanceUID = ds.SOPInstanceUID
+    ds.save_as(f"{tmp}/store.dcm", write_like_original=False)
+    print("Created store.dcm")
 except ImportError:
     print("pydicom not available, skipping DICOM file creation", file=sys.stderr)
     sys.exit(1)
 PYEOF
 
 [ -f "$TMP_DIR/test.dcm" ] || fail "test.dcm was not produced at $TMP_DIR/test.dcm"
-pass "test.dcm fixture ready"
+[ -f "$TMP_DIR/store.dcm" ] || fail "store.dcm was not produced at $TMP_DIR/store.dcm"
+pass "test.dcm and store.dcm fixtures ready"

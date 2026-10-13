@@ -2,10 +2,11 @@
 
 ## What is this pipeline?
 
-This example demonstrates a DICOM SCP (Service Class Provider) endpoint that accepts incoming DIMSE connections for query and retrieve operations. This example is ideal for:
+This example demonstrates a DICOM SCP (Service Class Provider) endpoint that accepts incoming DIMSE connections for query, retrieve and store operations. This example is ideal for:
 
 - Accepting DICOM connections from modalities and workstations
 - Responding to DICOM queries (C-FIND, C-GET, C-MOVE)
+- Forwarding received instances (C-STORE) to a PACS
 - Building DICOM gateways and routers
 - Bridging DICOM and HTTP systems
 
@@ -14,7 +15,7 @@ This example demonstrates a DICOM SCP (Service Class Provider) endpoint that acc
 - ✅ C-FIND (Query)
 - ✅ C-GET (Retrieve)
 - ✅ C-MOVE (Move)
-- ⏳ C-STORE (Storage) - NOT YET IMPLEMENTED
+- ✅ C-STORE (Storage): each received instance is sent to the backend PACS
 
 ## How to add this pipeline to your Harmony instance
 
@@ -109,7 +110,7 @@ htest --examples-dir . run dicom-scp
 
 htest will:
 1. Start an Orthanc container as the DICOM backend
-2. Create a test DICOM file and store it in Orthanc
+2. Create two test DICOM files and store one of them in Orthanc
 3. Start the Harmony DICOM SCP
 4. Run the C-ECHO, C-FIND, C-GET, C-MOVE and C-STORE checks in `hooks/tests.sh`
 5. Stop Orthanc and Harmony
@@ -169,12 +170,15 @@ getscu -aec HARMONY_SCP 127.0.0.1 11112 -k 0020,000D="1.2.3.4.5"
 movescu -aec HARMONY_SCP -aem DEST_AET 127.0.0.1 11112 -k 0020,000D="1.2.3.4.5"
 ```
 
-### C-STORE (Not Yet Implemented)
+### Using DCMTK storescu (C-STORE)
 
 ```bash
-# This will NOT work yet - C-STORE is not implemented
-# storescu -aec HARMONY_SCP 127.0.0.1 11112 /path/to/file.dcm
+# Send an instance. Harmony forwards it to the backend PACS.
+storescu -v -aec HARMONY_SCP 127.0.0.1 11112 /path/to/file.dcm
 ```
+
+`storescu -v` prints `I: Received Store Response (Success)` when the backend
+PACS took the instance. Harmony answers with a failure status when it did not.
 
 ### Using Orthanc
 
@@ -194,8 +198,6 @@ Then query via Orthanc UI or API:
 curl -X POST http://localhost:8042/modalities/harmony/query \
   -d '{"Level":"Study","Query":{"PatientID":"*"}}'
 ```
-
-**Note:** C-STORE to Harmony is not yet supported. Use query/retrieve operations instead.
 
 ## Expected Behavior
 
@@ -219,6 +221,13 @@ curl -X POST http://localhost:8042/modalities/harmony/query \
 4. Datasets sent back to client (C-GET) or forwarded to destination (C-MOVE)
 5. Association is released
 
+### C-STORE
+1. DICOM client establishes association
+2. Client sends a C-STORE request with one instance
+3. Harmony SCP sends the instance to the backend PACS with its own C-STORE
+4. Harmony SCP answers Success only when the backend PACS took the instance
+5. Association is released
+
 All events are logged to `./tmp/harmony_dicom_scp.log`
 
 ## Use Cases
@@ -227,16 +236,14 @@ All events are logged to `./tmp/harmony_dicom_scp.log`
 - **Retrieve Service**: Provide C-GET/C-MOVE access to stored studies
 - **DICOM Router**: Query and route studies between systems
 - **Testing Tool**: Validate DICOM SCU client implementations
-- **Future - PACS Storage**: Will support C-STORE when implemented
+- **Store Forwarding**: Receive instances by C-STORE and forward them to a PACS
 
 ## Storage
 
-Currently, the SCP queries and retrieves from configured backends/data sources. When C-STORE is implemented, received DICOM files will be stored in:
+The SCP queries and retrieves from the configured backend. For each received C-STORE, Harmony also writes its own copy of the instance before it forwards it:
 ```
 ./tmp/dimse/
-├── [StudyInstanceUID]/
-│   └── [SeriesInstanceUID]/
-│       └── [SOPInstanceUID].dcm
+└── [uuid].dcm
 ```
 
 ## Troubleshooting
@@ -256,7 +263,7 @@ Currently, the SCP queries and retrieves from configured backends/data sources. 
   - Verification SOP Class (C-ECHO)
   - Patient Root Query/Retrieve (C-FIND, C-GET, C-MOVE)
   - Study Root Query/Retrieve (C-FIND, C-GET, C-MOVE)
-  - Storage SOP Classes (C-STORE) - Coming soon
+  - Storage SOP Classes (C-STORE)
 
 ### Configuring PDU Size
 
