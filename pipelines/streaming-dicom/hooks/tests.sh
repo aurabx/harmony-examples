@@ -11,6 +11,9 @@
 #    is stored.
 # 6. C-STORE the study through Harmony A and assert Orthanc's instance count
 #    grew by the expected amount.
+# 7. Stop Orthanc, C-STORE one instance through Harmony A and assert the
+#    sender is told the store failed. This step is last because Orthanc stays
+#    stopped.
 #
 # All output files land under $TMP_DIR (tmp/): retrieved-direct/,
 # retrieved-harmony/, seed.log, and *.log.
@@ -204,6 +207,38 @@ if storescu -v +sd +r -aec "$HARMONY_A_AET" -aet "$CALLING_AET" \
     fi
 else
     report_fail "storescu through Harmony A exited non-zero (see tmp/cstore-harmony.log)"
+fi
+
+# ---------------------------------------------------------------------------
+# 7. A store the PACS cannot take must fail at the sender (AURA-2467)
+# ---------------------------------------------------------------------------
+# A modality deletes its copy of an image once the store is acknowledged, so
+# Harmony A must not answer Success when Harmony B could not store it.
+#
+# The status in the storescu log is checked and not its exit code, so the
+# result does not depend on how a DCMTK version turns a failed store into an
+# exit code. Each answer is one line:
+#   I: Received Store Response (<status>)
+echo "== Stop Orthanc, then C-STORE one instance through Harmony A"
+store_log="$TMP_DIR/cstore-pacs-down.log"
+if ! docker stop "$ORTHANC_CONTAINER" >"$TMP_DIR/orthanc-stop.log" 2>&1; then
+    report_fail "Could not stop the Orthanc container $ORTHANC_CONTAINER (see tmp/orthanc-stop.log)"
+elif echoscu -aec "$ORTHANC_AET" -aet "$CALLING_AET" \
+        "$ORTHANC_HOST" "$ORTHANC_DIMSE_PORT" >"$TMP_DIR/echoscu-orthanc-down.log" 2>&1; then
+    report_fail "Orthanc still answers C-ECHO after docker stop, so a failed store cannot be tested"
+else
+    storescu -v -aec "$HARMONY_A_AET" -aet "$CALLING_AET" \
+        "$HARMONY_A_HOST" "$HARMONY_A_PORT" "$(first_study_file)" \
+        >"$store_log" 2>&1
+    echo "storescu exit code: $?"
+    grep -a 'Received Store Response' "$store_log" || true
+    if ! grep -a -q 'Received Store Response' "$store_log"; then
+        report_fail "Harmony A did not answer the C-STORE while Orthanc was down (see tmp/cstore-pacs-down.log)"
+    elif grep -a -q 'Received Store Response (Success)' "$store_log"; then
+        report_fail "Harmony A answered Success to a C-STORE that Orthanc never received (see tmp/cstore-pacs-down.log)"
+    else
+        pass "Harmony A reports a failed store when Orthanc is down"
+    fi
 fi
 
 exit "$FAILED"
