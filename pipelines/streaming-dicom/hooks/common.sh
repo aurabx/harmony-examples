@@ -42,6 +42,19 @@ count_study_files() {
     find "$STUDY_DIR" -type f -iname '*.dcm' | wc -l | tr -d ' '
 }
 
+# fetch_orthanc_instances DIR: write every instance Orthanc holds to DIR, one
+# file each, as Orthanc stored it. The REST file route does not transcode,
+# unlike a C-GET that proposes other transfer syntaxes.
+fetch_orthanc_instances() {
+    local dir="$1" ids id
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    ids=$(curl -sf "$ORTHANC_HTTP_BASE/instances" | jq -r '.[]') || return 1
+    for id in $ids; do
+        curl -sf "$ORTHANC_HTTP_BASE/instances/$id/file" -o "$dir/$id.dcm" || return 1
+    done
+}
+
 # storescu_proposal: print the storescu option that proposes the transfer
 # syntax of the sample study, or nothing for an uncompressed study. storescu
 # proposes only uncompressed transfer syntaxes by default and cannot send a

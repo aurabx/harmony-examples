@@ -9,14 +9,15 @@
 # 5. POST a file path to Harmony B's /store and assert it is rejected and
 #    nothing reaches Orthanc. Then POST the same file's bytes and assert it
 #    is stored.
-# 6. C-STORE the study through Harmony A and assert Orthanc's instance count
-#    grew by the expected amount.
+# 6. C-STORE the study through Harmony A, assert Orthanc's instance count
+#    grew by the expected amount, then fetch the stored files from Orthanc
+#    and verify them byte-level against the source.
 # 7. Stop Orthanc, C-STORE one instance through Harmony A and assert the
 #    sender is told the store failed. This step is last because Orthanc stays
 #    stopped.
 #
 # All output files land under $TMP_DIR (tmp/): retrieved-direct/,
-# retrieved-harmony/, seed.log, and *.log.
+# retrieved-harmony/, stored-harmony/, seed.log, and *.log.
 set -uo pipefail
 
 source "$HTEST_LIB"
@@ -204,10 +205,16 @@ if storescu -v $STORESCU_PROPOSAL +sd +r -aec "$HARMONY_A_AET" -aet "$CALLING_AE
     sleep 1
     actual_count=$(orthanc_count "$ORTHANC_HTTP_BASE")
     expected_total=$(( pre_store + EXPECTED_INSTANCES ))
-    if [[ "$actual_count" -eq "$expected_total" ]]; then
-        pass "Orthanc holds $actual_count instances after C-STORE through Harmony A"
-    else
+    # A count alone cannot show a truncated instance: a store that loses
+    # part of the pixel data still adds one instance (AURA-2496).
+    if [[ "$actual_count" -ne "$expected_total" ]]; then
         report_fail "Orthanc reports $actual_count instances after C-STORE, expected $expected_total (see tmp/cstore-harmony.log)"
+    elif ! fetch_orthanc_instances "$TMP_DIR/stored-harmony"; then
+        report_fail "Could not fetch the stored instances from Orthanc over REST"
+    elif verify "$TMP_DIR/stored-harmony"; then
+        pass "Orthanc holds $actual_count instances after C-STORE through Harmony A, equal to the source"
+    else
+        report_fail "Instances stored through Harmony A differ from the source study"
     fi
 else
     report_fail "storescu through Harmony A exited non-zero (see tmp/cstore-harmony.log)"
