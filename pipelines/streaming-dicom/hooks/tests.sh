@@ -30,7 +30,8 @@ STUDY_UID=$(study_uid_from_file "$(first_study_file)")
 EXPECTED_INSTANCES=$(count_study_files)
 # Empty for an uncompressed study. Left unquoted where it is used so that an
 # empty value adds no argument.
-STORESCU_PROPOSAL=$(storescu_proposal)
+# storescu_proposal runs in a subshell, so its fail does not stop this script.
+STORESCU_PROPOSAL=$(storescu_proposal) || exit 1
 echo "StudyInstanceUID: $STUDY_UID"
 echo "Sample instance count: $EXPECTED_INSTANCES"
 

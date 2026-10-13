@@ -33,6 +33,13 @@ COMPARED_FIELDS = (
     "Rows",
     "Columns",
     "NumberOfFrames",
+    # These decide how identical pixel bytes are read.
+    "BitsAllocated",
+    "BitsStored",
+    "HighBit",
+    "PixelRepresentation",
+    "PhotometricInterpretation",
+    "SamplesPerPixel",
 )
 
 
@@ -54,7 +61,8 @@ def load(directory: pathlib.Path) -> dict:
     return datasets
 
 
-def transfer_syntax(dataset: Dataset) -> pydicom.uid.UID | None:
+def transfer_syntax(dataset: Dataset):
+    """The transfer syntax UID from the file meta group, or None."""
     meta = getattr(dataset, "file_meta", None)
     return getattr(meta, "TransferSyntaxUID", None)
 
@@ -132,10 +140,18 @@ def structure_differences(expected: Dataset, actual: Dataset, path: str = "") ->
     item is compared, so a nested value that was dropped or changed is found.
     """
     differences = []
+    in_item = bool(path)
+
+    def compared(element: DataElement) -> bool:
+        tag = element.tag
+        return (tag.is_private or element.VR == "SQ" or in_item) and tag.element != 0
+
+    for element in actual:
+        if compared(element) and element.tag not in expected:
+            differences.append(f"{path}({element.tag.group:04X},{element.tag.element:04X}) not in the source")
     for element in expected:
         tag = element.tag
-        in_item = bool(path)
-        if not (tag.is_private or element.VR == "SQ" or in_item) or tag.element == 0:
+        if not compared(element):
             continue
         label = f"{path}({tag.group:04X},{tag.element:04X})"
         if tag not in actual:
