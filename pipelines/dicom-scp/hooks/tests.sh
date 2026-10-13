@@ -17,6 +17,7 @@ ORTHANC_AET="ORTHANC"
 
 [ -n "${TMP_DIR:-}" ] || fail "TMP_DIR is not set. Run this hook through htest."
 [ -f "$TMP_DIR/test.dcm" ] || fail "test.dcm not found at $TMP_DIR/test.dcm (setup.sh should have created it)"
+[ -f "$TMP_DIR/store.dcm" ] || fail "store.dcm not found at $TMP_DIR/store.dcm (setup.sh should have created it)"
 
 FAILED=0
 report_fail() { printf 'FAIL: %s\n' "$*" >&2; FAILED=1; }
@@ -43,21 +44,45 @@ else
 fi
 
 # C-STORE
+#
+# store.dcm was never seeded into Orthanc, so Orthanc holds its SOP Instance
+# UID only if Harmony forwarded the instance. The status line in the storescu
+# log is checked and not its exit code, which differs between DCMTK versions.
 echo "Test 2: C-STORE"
-if storescu -aec "$HARMONY_AET" 127.0.0.1 "$HARMONY_PORT" "$TMP_DIR/test.dcm" \
-        > "$TMP_DIR/store_output.txt" 2>&1; then
-    pass "C-STORE succeeded"
-    sleep 5
-    STUDIES=$(curl -sf "http://127.0.0.1:${ORTHANC_HTTP_PORT}/studies" 2>/dev/null \
-        | python3 -c "import sys,json; print(len(json.load(sys.stdin)))" 2>/dev/null \
-        || echo "0")
-    if [ "$STUDIES" -gt 0 ]; then
-        pass "Study visible in Orthanc ($STUDIES total)"
-    else
-        pass "C-STORE completed (Orthanc indexing may still be in progress)"
-    fi
+STORE_SOP_INSTANCE_UID="1.2.3.4.5.6.7.8.10"
+
+# Print how many instances with the given SOP Instance UID Orthanc holds.
+orthanc_instance_count() {
+    curl -sf -X POST "http://127.0.0.1:${ORTHANC_HTTP_PORT}/tools/find" \
+        -d "{\"Level\":\"Instance\",\"Query\":{\"SOPInstanceUID\":\"$1\"}}" \
+        | python3 -c "import sys,json; print(len(json.load(sys.stdin)))"
+}
+
+if ! HELD_BEFORE=$(orthanc_instance_count "$STORE_SOP_INSTANCE_UID"); then
+    report_fail "C-STORE: could not query Orthanc for the instance before the store"
+elif [ "$HELD_BEFORE" != "0" ]; then
+    report_fail "C-STORE: Orthanc already holds $STORE_SOP_INSTANCE_UID before the store, so the test cannot prove it was forwarded"
 else
-    report_fail "C-STORE failed (see tmp/store_output.txt)"
+    storescu -v -aec "$HARMONY_AET" 127.0.0.1 "$HARMONY_PORT" "$TMP_DIR/store.dcm" \
+        > "$TMP_DIR/store_output.txt" 2>&1
+    echo "storescu exit code: $?"
+    grep -a 'Received Store Response' "$TMP_DIR/store_output.txt" || true
+    if ! grep -a -q 'Received Store Response (Success)' "$TMP_DIR/store_output.txt"; then
+        report_fail "C-STORE: Harmony did not answer Success (see tmp/store_output.txt)"
+    else
+        pass "C-STORE: Harmony answered Success"
+        HELD_AFTER=0
+        for _ in $(seq 1 15); do
+            HELD_AFTER=$(orthanc_instance_count "$STORE_SOP_INSTANCE_UID" || echo 0)
+            [ "$HELD_AFTER" = "1" ] && break
+            sleep 1
+        done
+        if [ "$HELD_AFTER" = "1" ]; then
+            pass "C-STORE: Orthanc holds the instance that was sent ($STORE_SOP_INSTANCE_UID)"
+        else
+            report_fail "C-STORE: Harmony answered Success but Orthanc holds $HELD_AFTER instance(s) with SOP Instance UID $STORE_SOP_INSTANCE_UID"
+        fi
+    fi
 fi
 
 sleep 2
