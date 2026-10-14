@@ -9,8 +9,8 @@ distinctive markers ("echo": "content-types") the test.toml asserts against.
 /health returns 200 with a simple readiness payload so htest can wait on
 the service before Harmony starts.
 
-GET paths ending in /xml-report, /text-report or /html-report return a real
-application/xml, text/plain or text/html body. They let the tests assert that
+GET paths ending in /xml-report, /text-report, /html-report or /bad-json-report
+return a real application/xml, text/plain, text/html or JSON-labelled HTML body. They let the tests assert that
 non-JSON response bodies reach the client intact.
 
 Usage: echo-server.py <port>
@@ -28,6 +28,8 @@ NON_JSON_REPORTS = {
         "<report><kind>content-types-xml</kind></report>",
     ),
     "text-report": ("text/plain", "content-types-text-report"),
+    # Claims to be JSON but is an HTML error page, as a failing upstream gateway sends.
+    "bad-json-report": ("application/json", "<html>502 Bad Gateway</html>"),
     "html-report": (
         "text/html",
         "<html><body>content-types-html-report</body></html>",
