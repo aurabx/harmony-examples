@@ -65,6 +65,44 @@ body = "arbitrary payload"
 [test.expect]
 status = 415
 
+# The echo server answers GET /xml-report, /text-report and /html-report with
+# a real non-JSON body. Harmony must return that body unchanged. The other
+# cases in this file only see JSON responses, so they cannot catch an empty
+# non-JSON body.
+
+[[test]]
+name = "GET /api/xml-report returns the application/xml body"
+[test.request]
+url = "http://127.0.0.1:13280/api/xml-report"
+method = "GET"
+[test.expect]
+status = 200
+body_contains = "<report><kind>content-types-xml</kind></report>"
+[test.expect.header_contains]
+"Content-Type" = "application/xml"
+
+[[test]]
+name = "GET /api/text-report returns the text/plain body"
+[test.request]
+url = "http://127.0.0.1:13280/api/text-report"
+method = "GET"
+[test.expect]
+status = 200
+body_contains = "content-types-text-report"
+[test.expect.header_contains]
+"Content-Type" = "text/plain"
+
+[[test]]
+name = "GET /api/html-report returns the text/html body"
+[test.request]
+url = "http://127.0.0.1:13280/api/html-report"
+method = "GET"
+[test.expect]
+status = 200
+body_contains = "<body>content-types-html-report</body>"
+[test.expect.header_contains]
+"Content-Type" = "text/html"
+
 [hooks]
 setup = "hooks/setup.sh"
 tests = "hooks/tests.sh"
