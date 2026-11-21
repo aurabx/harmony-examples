@@ -441,7 +441,7 @@ The pipeline handles several error scenarios:
 - **Invalid path**: `imagingstudy_filter` returns 404
 - **DICOM connection error**: Returns HTTP 500
 - **Transform errors**: Configurable via `fail_on_error` option
-- **Empty DICOM values**: A PACS often returns StudyDate, AccessionNumber or PatientID with no value. `dicom_to_fhir_bundle.json` leaves those fields out of the ImagingStudy, because FHIR does not allow empty strings or nulls. It also leaves out a StudyDate shorter than 8 characters. A longer StudyDate, such as a range, is cut to its first 8 characters, and the spec does not check for digits. A value that is the literal text `null` is treated as no value. This needs a harmony-jolt release in which `substring` has no value for a short string, instead of failing.
+- **Empty DICOM values**: A PACS often returns StudyDate, AccessionNumber or PatientID with no value. `dicom_to_fhir_bundle.json` leaves those fields out of the ImagingStudy, because FHIR does not allow empty strings or nulls. It also leaves out a StudyDate shorter than 8 characters. A longer StudyDate, such as a range, is cut to its first 8 characters, and the spec does not check for digits. A value that is the literal text `null` is treated as no value. A match with no StudyInstanceUID (0020000D) still gets the identifier `urn:oid:` with no UID, as Java JOLT would produce. A conformant PACS always returns that tag. This needs a harmony-jolt release in which `substring` has no value for a short string, instead of failing.
 
 ## Troubleshooting
 
