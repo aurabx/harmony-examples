@@ -6,9 +6,21 @@
         "matches": {
           "*": {
             "0020000D": ["data.entry.&(1).resource.identifiers.study.value", "data.entry.&(1).resource.id"],
-            "00080050": "data.entry.&(1).resource.identifiers.accession.value",
-            "00100020": "data.entry.&(1).resource.subject.value",
-            "00080020": "data.entry.&(1).resource.started"
+            "00080050": {
+              "": null,
+              "null": null,
+              "*": "data.entry.&(2).resource.identifiers.accession.value"
+            },
+            "00100020": {
+              "": null,
+              "null": null,
+              "*": "data.entry.&(2).resource.subject.value"
+            },
+            "00080020": {
+              "": null,
+              "null": null,
+              "*": "data.entry.&(2).resource.started"
+            }
           }
         }
       }
@@ -59,7 +71,7 @@
                   "value": "=concat('urn:oid:',@(1,value))"
                 }
               },
-              "started": "=concat(=substring(@(1,started),0,4),'-',=substring(@(1,started),4,6),'-',=substring(@(1,started),6,8))"
+              "startedFhir": "=concat(=substring(@(1,started),0,4),'-',=substring(@(1,started),4,6),'-',=substring(@(1,started),6,8))"
             }
           }
         }
@@ -81,7 +93,7 @@
               "id": "entry[&(2)].resource.id",
               "identifier": "entry[&(2)].resource.identifier",
               "subject": "entry[&(2)].resource.subject",
-              "started": "entry[&(2)].resource.started",
+              "startedFhir": "entry[&(2)].resource.started",
               "resourceType": "entry[&(2)].resource.resourceType",
               "status": "entry[&(2)].resource.status"
             }
