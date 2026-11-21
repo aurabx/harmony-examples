@@ -6,9 +6,21 @@
         "matches": {
           "*": {
             "0020000D": ["data.entry.&(1).resource.identifiers.study.value", "data.entry.&(1).resource.id"],
-            "00080050": "data.entry.&(1).resource.identifiers.accession.value",
-            "00100020": "data.entry.&(1).resource.subject.value",
-            "00080020": "data.entry.&(1).resource.started"
+            "00080050": {
+              "": null,
+              "null": null,
+              "*": { "$": "data.entry.&(3).resource.identifiers.accession.value" }
+            },
+            "00100020": {
+              "": null,
+              "null": null,
+              "*": { "$": "data.entry.&(3).resource.subject.value" }
+            },
+            "00080020": {
+              "": null,
+              "null": null,
+              "*": { "$": "data.entry.&(3).resource.started" }
+            }
           }
         }
       }

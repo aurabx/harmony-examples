@@ -441,6 +441,7 @@ The pipeline handles several error scenarios:
 - **Invalid path**: `imagingstudy_filter` returns 404
 - **DICOM connection error**: Returns HTTP 500
 - **Transform errors**: Configurable via `fail_on_error` option
+- **Empty DICOM values**: A PACS often returns StudyDate, AccessionNumber or PatientID with no value. `dicom_to_fhir_bundle.json` leaves those fields out of the ImagingStudy, because FHIR does not allow empty strings or nulls. This needs harmony-jolt with the modifier fix that leaves a key unwritten when its call has no value.
 
 ## Troubleshooting
 
