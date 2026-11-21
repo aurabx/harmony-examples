@@ -30,7 +30,7 @@ enable_get = false
 [middleware.dicom_flatten]
 type = "dicom_flatten"
 [middleware.dicom_flatten.options]
-apply = "right"
+apply = "left"
 
 # ------------------------
 # Middleware: Transform to JSON
