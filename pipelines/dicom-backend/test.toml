@@ -31,7 +31,8 @@ timeout_secs = 60
 config = "config.toml"
 
 [harmony.readiness]
-http = "http://127.0.0.1:11285/"
+# /echo runs a C-ECHO. A bare / would send Orthanc an empty C-GET.
+http = "http://127.0.0.1:11285/echo"
 timeout_secs = 30
 
 [hooks]
