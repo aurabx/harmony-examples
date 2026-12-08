@@ -21,7 +21,6 @@
 
 [proxy]
 name = "harmony-ucp-checkout"
-log_level = "debug"
 pipelines_path = "pipelines"
 transforms_path = "transforms"
 primary_provider = "local"
@@ -32,6 +31,7 @@ api = "https://api.runbeam.cloud"
 poll_interval_secs = 30
 
 [logging]
+log_level = "debug"
 log_to_file = true
 log_file_path = "./tmp/ucp_checkout.log"
 

@@ -68,53 +68,35 @@ docker run -p 4242:4242 -p 8042:8042 --name orthanc \
    cargo run -- --config examples/dicom-backend/config.toml
    ```
 
-3. The service will start and bind to `127.0.0.1:8085`
+3. The service will start and bind to `127.0.0.1:11285`
 
 ## Testing
 
-### Trigger DICOM Query
+The `dicom_scu` backend takes the DIMSE operation from the last segment of the request path: `/echo`, `/find` or `/get`. It takes the query keys from a DICOM JSON identifier in the request body.
 
+**C-ECHO (connectivity):**
 ```bash
-# Send HTTP request to trigger DICOM operations
-curl -X POST http://127.0.0.1:8085/trigger-dicom \
+curl http://127.0.0.1:11285/echo
+```
+
+**C-FIND (query):** an empty key with only `vr` asks the PACS to return that attribute.
+```bash
+curl -X POST http://127.0.0.1:11285/find \
   -H "Content-Type: application/json" \
   -d '{
-    "operation": "C-FIND",
-    "query": {
-      "PatientID": "*",
-      "PatientName": "*",
-      "StudyInstanceUID": ""
-    }
+    "0020000D": {"vr": "UI", "Value": ["1.2.3.4.5.6"]},
+    "00100020": {"vr": "LO"}
   }'
 ```
 
-### Example Operations
-
-**C-FIND (Query):**
+**C-GET (retrieve):**
 ```bash
-curl -X POST http://127.0.0.1:8085/trigger-dicom \
+curl -X POST http://127.0.0.1:11285/get \
   -H "Content-Type: application/json" \
-  -d '{
-    "operation": "C-FIND",
-    "level": "STUDY",
-    "query": {
-      "StudyInstanceUID": "1.2.3.4.5.6"
-    }
-  }'
+  -d '{"0020000D": {"vr": "UI", "Value": ["1.2.3.4.5.6"]}}'
 ```
 
-**C-MOVE (Retrieve):**
-```bash
-curl -X POST http://127.0.0.1:8085/trigger-dicom \
-  -H "Content-Type: application/json" \
-  -d '{
-    "operation": "C-MOVE",
-    "destination": "HARMONY_SCU",
-    "query": {
-      "StudyInstanceUID": "1.2.3.4.5.6"
-    }
-  }'
-```
+A C-GET with no keys in the body sends the PACS an empty identifier, which a PACS such as Orthanc rejects.
 
 ## Expected Behavior
 

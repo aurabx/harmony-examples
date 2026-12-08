@@ -20,4 +20,6 @@ enable_store = true
 service = "storage"
 [backends.filesystem_storage.options]
 root = "data/archive"
-write_pattern = "{file}"  # Use the 'file' field from the C-STORE payload
+# Write the received DICOM Part 10 instance, filed by its UIDs.
+content = "dicom_part10"
+write_pattern = "{StudyInstanceUID}/{SeriesInstanceUID}/{SOPInstanceUID}.dcm"

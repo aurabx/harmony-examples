@@ -3,7 +3,6 @@
 
 [proxy]
 name = "harmony-mcp-to-http"
-log_level = "debug"
 pipelines_path = "pipelines"
 transforms_path = "transforms"
 primary_provider = "local"
@@ -24,6 +23,7 @@ bind_port = 11490
 
 # Logging
 [logging]
+log_level = "debug"
 log_to_file = true
 log_file_path = "./tmp/harmony_mcp_to_http.log"
 

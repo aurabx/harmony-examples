@@ -1,6 +1,5 @@
 [proxy]
 name = "dicom-to-dicomweb"
-log_level = "debug"
 pipelines_path = "pipelines"
 primary_provider = "local"
 
@@ -18,6 +17,7 @@ bind_address = "0.0.0.0"
 bind_port = 12212
 
 [logging]
+log_level = "debug"
 log_to_file = true
 log_file_path = "./tmp/dicom_to_dicomweb.log"
 

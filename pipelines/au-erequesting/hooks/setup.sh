@@ -26,7 +26,6 @@ done
 cat > "$TMP_DIR/test-config.toml" << EOF
 [proxy]
 name = "harmony-au-erequesting-test"
-log_level = "debug"
 pipelines_path = "$PIPELINE_DIR/pipelines"
 transforms_path = "$PIPELINE_DIR/transforms"
 primary_provider = "local"
@@ -44,6 +43,7 @@ bind_address = "127.0.0.1"
 bind_port = $HARMONY_HTTP_PORT
 
 [logging]
+log_level = "debug"
 log_to_file = true
 log_file_path = "$TMP_DIR/harmony.log"
 

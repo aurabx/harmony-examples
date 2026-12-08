@@ -3,7 +3,6 @@
 
 [proxy]
 name = "harmony-webhook-to-fhir"
-log_level = "debug"
 pipelines_path = "pipelines"
 transforms_path = "transforms"
 primary_provider = "local"
@@ -25,6 +24,7 @@ bind_port = 12180
 
 # Logging
 [logging]
+log_level = "debug"
 log_to_file = true
 log_file_path = "./tmp/harmony_webhook_to_fhir.log"
 
