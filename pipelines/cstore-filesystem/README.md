@@ -61,15 +61,15 @@ The configuration sets up:
    storescu -v -aet TEST_SCU -aec HARMONY_SCP localhost 11312 path/to/test.dcm
    ```
 
-3. Verify the file was stored:
+3. Verify the file was archived:
    ```bash
-   ls -R examples/cstore-filesystem/data/dimse/
+   ls -R examples/cstore-filesystem/data/archive/
    ```
 
 ## How it Works
 
 When a C-STORE request is received:
 1. The file is streamed to disk at `{storage.path}/dimse/<uuid>.dcm` (temporary holding).
-2. The `dicom_ingest` pipeline is executed with the file path in the payload.
-3. The `filesystem_storage` backend receives the request and copies/moves the file to `./data/archive` (or simply acknowledges it if configured as such).
+2. The `dicom_ingest` pipeline runs for the instance.
+3. The `filesystem_storage` backend has `content = "dicom_part10"`, so it writes the received instance to `./data/archive/{StudyInstanceUID}/{SeriesInstanceUID}/{SOPInstanceUID}.dcm`.
 4. A success response is returned to the sender.
