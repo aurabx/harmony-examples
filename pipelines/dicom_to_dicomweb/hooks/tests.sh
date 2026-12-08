@@ -48,9 +48,13 @@ fi
 
 # C-STORE → DICOMweb STOW-RS bridge.
 if command -v storescu >/dev/null 2>&1; then
-    DICOM_FILE=$(find "$PIPELINE_DIR/../../samples" -name "*.dcm" -type f 2>/dev/null | head -1)
-    if [ -n "$DICOM_FILE" ]; then
-        storescu -aec HARMONY_SCP 127.0.0.1 "$HARMONY_DICOM_PORT" "$DICOM_FILE" > /dev/null 2>&1 || true
+    # An uncompressed sample. Harmony's SCP does not accept the compressed
+    # sample studies' transfer syntaxes, and storescu cannot convert them.
+    DICOM_FILE="$PIPELINE_DIR/../../samples/dicom/study_1/series_1/CT.1.3.dcm"
+    if [ -f "$DICOM_FILE" ]; then
+        storescu -v -aec HARMONY_SCP 127.0.0.1 "$HARMONY_DICOM_PORT" "$DICOM_FILE" \
+            > "$TMP_DIR/storescu.log" 2>&1 \
+            || report_fail "storescu failed (see $TMP_DIR/storescu.log)"
         sleep 1
         LOG=$(curl -s "http://127.0.0.1:$MOCK_PORT/_htest/log")
         if printf '%s' "$LOG" | grep -q "DICOMweb POST"; then
@@ -59,7 +63,7 @@ if command -v storescu >/dev/null 2>&1; then
             report_fail "No DICOMweb POST recorded"
         fi
     else
-        printf 'SKIP: C-STORE bridge test (no sample DICOM files)\n'
+        report_fail "C-STORE sample not found: $DICOM_FILE"
     fi
 else
     printf 'SKIP: C-STORE bridge test (storescu not available)\n'
