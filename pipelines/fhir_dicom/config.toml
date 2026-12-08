@@ -5,7 +5,6 @@
 # The name of the proxy, required
 name = "harmony-fhir-dicom"
 # The log level. Defaults to 'error'
-log_level = "debug"
 # Directories are resolved relative to this config file's directory
 pipelines_path = "pipelines"
 transforms_path = "transforms"
@@ -53,6 +52,7 @@ network = "management"      # Use the management network
 # Logging
 #-------------------------
 [logging]
+log_level = "debug"
 log_to_file = true
 log_file_path = "./tmp/harmony_test.log"
 

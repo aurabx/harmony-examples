@@ -3,7 +3,6 @@
 
 [proxy]
 name = "harmony-fhir-to-legacy"
-log_level = "debug"
 pipelines_path = "pipelines"
 transforms_path = "transforms"
 primary_provider = "local"
@@ -24,6 +23,7 @@ bind_port = 12600
 
 # Logging
 [logging]
+log_level = "debug"
 log_to_file = true
 log_file_path = "./tmp/harmony_fhir_to_legacy.log"
 

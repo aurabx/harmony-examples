@@ -3,7 +3,6 @@
 
 [proxy]
 name = "harmony-dicom-backend"
-log_level = "debug"
 pipelines_path = "pipelines"
 primary_provider = "local"
 
@@ -41,6 +40,7 @@ bind_port = 11290
 
 # Logging
 [logging]
+log_level = "debug"
 log_to_file = true
 log_file_path = "./tmp/harmony_dicom_backend.log"
 
