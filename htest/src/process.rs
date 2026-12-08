@@ -102,9 +102,14 @@ impl Drop for ManagedProcess {
 }
 
 /// A running Docker container. Stops and removes the container on drop.
+///
+/// Before it stops the container, drop appends the container's own output
+/// (`docker logs`) to `log_path`. Without this the output is lost when the
+/// container is removed, and a failing service such as Orthanc leaves no trace.
 pub struct ManagedContainer {
     pub name: String,
     container_name: String,
+    log_path: PathBuf,
 }
 
 impl ManagedContainer {
@@ -154,8 +159,48 @@ impl ManagedContainer {
         Ok(Self {
             name: service_name.to_string(),
             container_name: container_name.to_string(),
+            log_path: log_path.to_path_buf(),
         })
     }
+}
+
+/// Append a container's stdout and stderr to `log_path`.
+///
+/// Runs `<docker_bin> logs <container_name>` and appends both streams to the
+/// file, after a marker line. The file already holds the `docker run` output,
+/// so it is opened in append mode. `docker_bin` is a parameter so tests can
+/// pass a stand-in script. Returns an error if the file cannot be opened or
+/// the command cannot start; a non-zero exit from `docker logs` is recorded
+/// in the file, not returned.
+pub(crate) async fn append_container_logs(
+    docker_bin: &str,
+    container_name: &str,
+    log_path: &Path,
+) -> Result<()> {
+    use std::io::Write;
+
+    let mut log_file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)
+        .with_context(|| format!("Failed to open log file {}", log_path.display()))?;
+    writeln!(log_file, "\n--- docker logs {} ---", container_name)
+        .with_context(|| format!("Failed to write log file {}", log_path.display()))?;
+    let stderr_file = log_file.try_clone()?;
+
+    let status = Command::new(docker_bin)
+        .args(["logs", container_name])
+        .stdout(log_file)
+        .stderr(stderr_file)
+        .status()
+        .await
+        .with_context(|| format!("Failed to run docker logs for '{}'", container_name))?;
+
+    if !status.success() {
+        let mut log_file = std::fs::OpenOptions::new().append(true).open(log_path)?;
+        writeln!(log_file, "--- docker logs exited with {} ---", status)?;
+    }
+    Ok(())
 }
 
 /// Deterministic docker-run argv builder.
@@ -232,6 +277,7 @@ pub(crate) fn resolve_volume(volume: &str, pipeline_dir: &Path) -> String {
 impl Drop for ManagedContainer {
     fn drop(&mut self) {
         let name = self.container_name.clone();
+        let log_path = self.log_path.clone();
         // Block the current thread until Docker cleanup completes.
         // This prevents the next pipeline from racing to bind the same ports.
         std::thread::spawn(move || {
@@ -240,6 +286,12 @@ impl Drop for ManagedContainer {
                 .build()
                 .expect("cleanup runtime");
             rt.block_on(async {
+                // Save the container's output before it is removed. This also
+                // runs when readiness fails, because the early return drops
+                // the container. A failure here must not stop the cleanup.
+                if let Err(e) = append_container_logs("docker", &name, &log_path).await {
+                    eprintln!("  Could not save logs for container '{}': {:#}", name, e);
+                }
                 let _ = Command::new("docker")
                     .args(["stop", &name])
                     .stdout(Stdio::null())
@@ -423,6 +475,18 @@ pub fn build_hook_command(
     cmd
 }
 
+/// Log file that captures a hook script's stdout and stderr.
+///
+/// The name is the script's file stem plus `_hook.log`, for example
+/// `tmp/tests_hook.log` for `tests.sh`.
+pub fn hook_log_path(tmp_dir: &Path, script_path: &Path) -> PathBuf {
+    let stem = script_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("hook");
+    tmp_dir.join(format!("{}_hook.log", stem))
+}
+
 /// Run a shell hook script and return whether it succeeded.
 pub async fn run_hook(
     script_path: &Path,
@@ -434,14 +498,7 @@ pub async fn run_hook(
         anyhow::bail!("Hook script not found: {}", script_path.display());
     }
 
-    let log_path = tmp_dir.join(
-        script_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("hook")
-            .to_string()
-            + "_hook.log",
-    );
+    let log_path = hook_log_path(tmp_dir, script_path);
     let log_file = std::fs::File::create(&log_path)?;
     let stderr_file = log_file.try_clone()?;
 
@@ -701,6 +758,88 @@ mod tests {
         let dir = PathBuf::from("/pipelines/orthanc");
         let out = resolve_volume("C:\\host\\data:/var/lib/orthanc/db", &dir);
         assert_eq!(out, "C:\\host\\data:/var/lib/orthanc/db");
+    }
+
+    #[test]
+    fn hook_log_path_uses_script_stem() {
+        let tmp = PathBuf::from("/p/tmp");
+        assert_eq!(
+            hook_log_path(&tmp, &PathBuf::from("/p/hooks/tests.sh")),
+            PathBuf::from("/p/tmp/tests_hook.log")
+        );
+    }
+
+    /// A scratch directory under the system temp dir. Removed on drop.
+    struct ScratchDir(PathBuf);
+
+    impl ScratchDir {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("htest-process-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).expect("create scratch dir");
+            Self(dir)
+        }
+    }
+
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            // Best-effort cleanup of a temp dir; a leftover is harmless.
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Write an executable stand-in for `docker` that prints its arguments
+    /// to stdout and a fixed line to stderr, then exits with `exit_code`.
+    #[cfg(unix)]
+    fn fake_docker(dir: &Path, exit_code: i32) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("fake-docker");
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\necho \"out: $*\"\necho \"err: boom\" >&2\nexit {}\n",
+                exit_code
+            ),
+        )
+        .expect("write fake docker");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod fake docker");
+        path
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn append_container_logs_appends_stdout_and_stderr() {
+        let scratch = ScratchDir::new();
+        let docker = fake_docker(&scratch.0, 0);
+        let log_path = scratch.0.join("orthanc.log");
+        std::fs::write(&log_path, "abc123\n").expect("seed docker run output");
+
+        append_container_logs(docker.to_str().unwrap(), "harmony-orthanc", &log_path)
+            .await
+            .expect("append should succeed");
+
+        let log = std::fs::read_to_string(&log_path).expect("read log");
+        assert!(log.starts_with("abc123\n"), "docker run output must be kept, got: {}", log);
+        assert!(log.contains("--- docker logs harmony-orthanc ---"), "got: {}", log);
+        assert!(log.contains("out: logs harmony-orthanc"), "got: {}", log);
+        assert!(log.contains("err: boom"), "got: {}", log);
+        assert!(!log.contains("exited with"), "got: {}", log);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn append_container_logs_records_failed_exit() {
+        let scratch = ScratchDir::new();
+        let docker = fake_docker(&scratch.0, 1);
+        let log_path = scratch.0.join("orthanc.log");
+
+        append_container_logs(docker.to_str().unwrap(), "gone", &log_path)
+            .await
+            .expect("a failed docker logs is recorded, not returned");
+
+        let log = std::fs::read_to_string(&log_path).expect("read log");
+        assert!(log.contains("err: boom"), "got: {}", log);
+        assert!(log.contains("--- docker logs exited with"), "got: {}", log);
     }
 
     /// Assert that `build_hook_command` populates `HTEST_LIB` and
