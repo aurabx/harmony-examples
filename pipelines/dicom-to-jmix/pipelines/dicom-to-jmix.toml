@@ -26,6 +26,10 @@ local_aet = "JMIX_RECEIVER"
 max_pdu = 32768
 # Enable C-STORE to receive images
 enable_store = true
+# Collect each study before the pipeline runs. dimse_to_jmix requires this.
+# A study is complete once no instance has arrived for study_idle_ms.
+store_unit = "study"
+study_idle_ms = 3000
 # Enable C-ECHO for connectivity testing
 enable_echo = true
 # Disable query/retrieve operations (this is a receive-only endpoint)
@@ -35,17 +39,14 @@ enable_get = false
 
 # ------------------------
 # Middleware
-# dimse_to_jmix aggregates C-STORE instances by StudyInstanceUID and, after
-# an idle timer expires, packages the study into a JMIX envelope forwarded
-# to the upstream backend.
+# dimse_to_jmix packages each study the endpoint collected into a JMIX
+# envelope and makes the ZIP the request body. The jmix_upstream backend
+# sends it.
 #-------------------------
 [middleware.dimse_to_jmix]
 type = "dimse_to_jmix"
 
 [middleware.dimse_to_jmix.options]
-idle_ms = 3000
-sweep_interval_ms = 250
-upstream_path = "/api/jmix"
 skip_hashing = true
 skip_listing = false
 
