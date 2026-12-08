@@ -7,8 +7,8 @@ use crate::config::{ReadinessProbe, ServiceConfig, StatusExpect, TestConfig};
 use crate::http::{run_test, TestResult};
 use crate::mocks::{start_mock, MockServer};
 use crate::process::{
-    remove_stale_harmony_containers, run_hook, service_log_path, start_harmony, start_service,
-    wait_port_released, RunningService,
+    hook_log_path, remove_stale_harmony_containers, run_hook, service_log_path, start_harmony,
+    start_service, wait_port_released, RunningService,
 };
 use crate::readiness::wait_ready;
 use crate::report;
@@ -104,6 +104,8 @@ pub async fn run_pipeline(
             let ok = run_hook(&script_path, pipeline_dir, &tmp_dir, hooks_dir).await
                 .map_err(|e| anyhow::anyhow!("Setup hook failed: {}", e))?;
             if !ok {
+                report::print_error("Setup hook failed");
+                print_hook_failure_reason(&hook_log_path(&tmp_dir, &script_path));
                 anyhow::bail!("Setup hook exited with non-zero status for '{}'", pipeline_id);
             }
             report::print_ok("Setup hook passed");
@@ -151,15 +153,14 @@ pub async fn run_pipeline(
         // Wait for service readiness
         if let Some(ref probe) = service.readiness {
             report::print_status(&format!("Waiting for '{}' to be ready...", service.name));
-            // Only local processes write useful output to the service log;
-            // a Docker service's log holds just the `docker run` output.
-            let log_hint = match &svc {
-                RunningService::Process(_) => format!(
-                    "\nCheck logs: {}",
-                    service_log_path(&tmp_dir, &service.name).display()
-                ),
-                RunningService::Container(_) => String::new(),
-            };
+            // Every service kind writes to its service log. A local process
+            // writes there as it runs. A Docker service's container output is
+            // appended when the container is dropped, which also happens when
+            // this readiness check fails and the function returns early.
+            let log_hint = format!(
+                "\nCheck logs: {}",
+                service_log_path(&tmp_dir, &service.name).display()
+            );
             wait_ready(probe, &service.name, svc.process_mut())
                 .await
                 .map_err(|e| {
@@ -218,13 +219,21 @@ pub async fn run_pipeline(
         if let Some(ref tests_hook) = hooks.tests {
             let script_path = pipeline_dir.join(tests_hook);
             report::print_section("Running hook tests");
-            let ok = run_hook(&script_path, pipeline_dir, &tmp_dir, hooks_dir).await
-                .unwrap_or(false);
-            if ok {
-                report::print_ok("Hook tests passed");
-            } else {
-                report::print_error("Hook tests failed");
-            }
+            let ok = match run_hook(&script_path, pipeline_dir, &tmp_dir, hooks_dir).await {
+                Ok(true) => {
+                    report::print_ok("Hook tests passed");
+                    true
+                }
+                Ok(false) => {
+                    report::print_error("Hook tests failed");
+                    print_hook_failure_reason(&hook_log_path(&tmp_dir, &script_path));
+                    false
+                }
+                Err(e) => {
+                    report::print_error(&format!("Hook tests could not run: {:#}", e));
+                    false
+                }
+            };
             hook_tests_passed = Some(ok);
         }
     }
@@ -270,6 +279,55 @@ pub async fn run_pipeline(
         results,
         hook_tests_passed,
     })
+}
+
+/// Number of trailing log lines shown when a failed hook printed no `FAIL:` line.
+const HOOK_LOG_TAIL_LINES: usize = 20;
+
+/// Pick the lines of a hook log that explain why the hook failed.
+///
+/// Returns every line that starts with `FAIL:`. The shared hook library's
+/// `fail` function writes these (`htest/hooks/lib.sh`). If there are none,
+/// for example because the hook died on `set -e`, returns the last
+/// `HOOK_LOG_TAIL_LINES` lines instead. Pure, so it can be unit tested.
+fn hook_failure_reason(log: &str) -> Vec<&str> {
+    let fail_lines: Vec<&str> = log.lines().filter(|l| l.starts_with("FAIL:")).collect();
+    if !fail_lines.is_empty() {
+        return fail_lines;
+    }
+    let lines: Vec<&str> = log.lines().collect();
+    let start = lines.len().saturating_sub(HOOK_LOG_TAIL_LINES);
+    lines[start..].to_vec()
+}
+
+/// Print why a hook failed, read from its log, followed by the log's path.
+fn print_hook_failure_reason(log_path: &Path) {
+    match std::fs::read_to_string(log_path) {
+        Ok(log) => {
+            let reason = hook_failure_reason(&log);
+            if reason.iter().any(|l| l.starts_with("FAIL:")) {
+                for line in reason {
+                    report::print_error(line);
+                }
+            } else if reason.is_empty() {
+                report::print_status("The hook log is empty.");
+            } else {
+                report::print_status(&format!(
+                    "No FAIL: line in the hook log. Last {} lines:",
+                    reason.len()
+                ));
+                for line in reason {
+                    report::print_status(&format!("  {}", line));
+                }
+            }
+        }
+        Err(e) => report::print_error(&format!(
+            "Could not read hook log {}: {}",
+            log_path.display(),
+            e
+        )),
+    }
+    report::print_status(&format!("Hook log: {}", log_path.display()));
 }
 
 /// Check that the port implied by a readiness probe is not already in use.
@@ -536,6 +594,36 @@ expect = { status = [404, 500] }
 "#;
         let cfg = parse(src);
         assert!(validate_strict(&cfg).is_ok());
+    }
+
+    #[test]
+    fn hook_failure_reason_returns_every_fail_line() {
+        let log = "PASS: echo ok\nFAIL: C-STORE rejected\nsome noise\nFAIL: study not found\n";
+        assert_eq!(
+            hook_failure_reason(log),
+            vec!["FAIL: C-STORE rejected", "FAIL: study not found"]
+        );
+    }
+
+    #[test]
+    fn hook_failure_reason_ignores_fail_not_at_line_start() {
+        let log = "note: FAIL: quoted\nlast line\n";
+        assert_eq!(hook_failure_reason(log), vec!["note: FAIL: quoted", "last line"]);
+    }
+
+    #[test]
+    fn hook_failure_reason_falls_back_to_last_lines() {
+        let log: String = (1..=25).map(|i| format!("line {}\n", i)).collect();
+        let reason = hook_failure_reason(&log);
+        assert_eq!(reason.len(), HOOK_LOG_TAIL_LINES);
+        assert_eq!(reason.first(), Some(&"line 6"));
+        assert_eq!(reason.last(), Some(&"line 25"));
+    }
+
+    #[test]
+    fn hook_failure_reason_returns_short_log_whole() {
+        assert_eq!(hook_failure_reason("a\nb\n"), vec!["a", "b"]);
+        assert!(hook_failure_reason("").is_empty());
     }
 
     fn probe(http: Option<&str>, tcp: Option<&str>, command: Option<&[&str]>) -> ReadinessProbe {
