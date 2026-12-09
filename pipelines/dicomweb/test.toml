@@ -1,5 +1,9 @@
 title = "DICOMweb"
 
+[[requires]]
+command = ["python3", "-c", "import pydicom"]
+message = "pydicom is not installed. Run: pip install pydicom"
+
 # Orthanc backs the DICOMweb bridge so STOW-RS bridges to C-STORE and QIDO-RS
 # bridges to C-FIND against a real PACS. htest owns the container lifecycle;
 # setup.sh only validates tools. Host-side ports fit the pipeline's port_block

@@ -1,5 +1,9 @@
 title = "DICOM SCP"
 
+[[requires]]
+command = ["python3", "-c", "import pydicom"]
+message = "pydicom is not installed. Run: pip install pydicom"
+
 # Orthanc backs the SCP so C-FIND / C-GET / C-MOVE have data to serve. htest
 # owns the container lifecycle; setup.sh only validates tools and creates the
 # test.dcm fixture. Host-side ports fit the pipeline's port_block (11100-11199

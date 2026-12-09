@@ -6,6 +6,7 @@ use anyhow::Result;
 use crate::config::{ReadinessProbe, ServiceConfig, StatusExpect, TestConfig};
 use crate::http::{run_test, TestResult};
 use crate::mocks::{start_mock, MockServer};
+use crate::prereq;
 use crate::process::{
     hook_log_path, remove_stale_harmony_containers, run_hook, service_log_path, start_harmony,
     start_service, wait_port_released, RunningService,
@@ -81,6 +82,32 @@ pub async fn run_pipeline(
             report::print_skipped(reason);
         }
         return Ok(outcome);
+    }
+
+    // Prerequisites: a missing tool is reported once, by name, before any
+    // hook or service can fail on it in a less obvious way.
+    if !config.requires.is_empty() {
+        report::print_section("Prerequisites");
+        let checked = prereq::check_pipeline(
+            pipeline_id,
+            pipeline_dir,
+            &config.requires,
+            prereq::DEFAULT_TIMEOUT,
+        )
+        .await;
+        if !checked.ok {
+            for failure in &checked.failures {
+                for line in prereq::describe_failure(failure) {
+                    report::print_error(&line);
+                }
+            }
+            anyhow::bail!(
+                "Prerequisites missing for '{}': {}",
+                pipeline_id,
+                prerequisite_summary(&checked.failures)
+            );
+        }
+        report::print_ok("All prerequisites met");
     }
 
     // Strict mode: reject mixed 2xx / 4xx-5xx status lists BEFORE any service
@@ -454,6 +481,21 @@ pub fn validate_strict(config: &TestConfig) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// One-line summary of failed prerequisites for the run error. Pure.
+fn prerequisite_summary(failures: &[prereq::PrereqFailure]) -> String {
+    failures
+        .iter()
+        .map(|f| {
+            if f.message.is_empty() {
+                format!("`{}` failed", f.command.join(" "))
+            } else {
+                f.message.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// Discover all pipeline directories that have a `test.toml`.
@@ -873,5 +915,35 @@ timeout_secs = 5
         );
         assert!(err.contains("Check logs: "), "got: {}", err);
         assert!(err.contains("backend.log"), "got: {}", err);
+    }
+
+    #[tokio::test]
+    async fn run_refuses_pipeline_with_missing_prerequisite() {
+        let pipeline = ScratchPipeline::new(
+            r#"
+[[requires]]
+command = ["sh", "-c", "echo 'No module named pydicom' >&2; exit 1"]
+message = "pydicom is not installed. Run: pip install pydicom"
+
+[[requires]]
+command = ["htest-no-such-binary-xyz"]
+
+[harmony]
+config = "config.toml"
+[harmony.readiness]
+tcp = "127.0.0.1:1"
+
+[[service]]
+name = "never-started"
+command = ["sh", "-c", "touch started; sleep 30"]
+"#,
+        );
+
+        let err = run_expecting_error(&pipeline).await;
+        assert_eq!(
+            err,
+            "Prerequisites missing for 'scratch': pydicom is not installed. Run: pip install pydicom; `htest-no-such-binary-xyz` failed"
+        );
+        assert!(!pipeline.0.join("started").exists(), "services must not start");
     }
 }

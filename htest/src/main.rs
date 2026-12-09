@@ -6,6 +6,7 @@
 ///   htest run <pipeline-id>          Run a single pipeline's tests
 ///   htest run --all                  Run all pipelines with test.toml
 ///   htest list                       List available pipelines
+///   htest check <id>... | --all      Check [[requires]] prerequisites
 ///
 /// The examples directory is resolved in this order:
 ///   1. --examples-dir CLI flag
@@ -16,6 +17,7 @@ mod config;
 mod http;
 mod lint;
 mod mocks;
+mod prereq;
 mod process;
 mod readiness;
 mod report;
@@ -68,6 +70,25 @@ enum Commands {
         json: bool,
     },
 
+    /// Check the `[[requires]]` prerequisites of pipelines without running them.
+    ///
+    /// Exits 0 when every prerequisite is met, 1 when any is missing (the
+    /// report is still printed), and 2 for usage errors such as an unknown
+    /// pipeline or an unreadable test.toml.
+    Check {
+        /// Pipeline IDs (directory names under pipelines/).
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        ids: Vec<String>,
+
+        /// Check every pipeline that has a test.toml.
+        #[arg(long)]
+        all: bool,
+
+        /// Print a JSON array of `{id, ok, failures}` instead of the report.
+        #[arg(long)]
+        json: bool,
+    },
+
     /// List all pipelines that have a test.toml.
     List {
         /// Emit a machine-readable JSON array of pipelines instead of the
@@ -92,7 +113,13 @@ async fn main() -> ExitCode {
         Ok(d) => d,
         Err(e) => {
             eprintln!("{} {}", "error:".red().bold(), e);
-            return ExitCode::FAILURE;
+            // `check` reserves exit 1 for "prerequisites missing", so a
+            // setup error there must not look like a check result.
+            return if matches!(cli.command, Commands::Check { .. }) {
+                ExitCode::from(USAGE_ERROR)
+            } else {
+                ExitCode::FAILURE
+            };
         }
     };
 
@@ -100,6 +127,8 @@ async fn main() -> ExitCode {
         Commands::List { json } => run_list(&examples_dir, json),
 
         Commands::Lint => run_lint(&examples_dir),
+
+        Commands::Check { ids, all, json } => run_check(&examples_dir, &ids, all, json).await,
 
         Commands::Run { pipeline_id, all, keep_going, strict: _, no_strict, json } => {
             let strict = !no_strict;
@@ -213,6 +242,73 @@ fn run_list(examples_dir: &Path, json: bool) -> ExitCode {
     if hard_error { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
+/// Exit code for `htest check` usage errors, matching clap's own.
+const USAGE_ERROR: u8 = 2;
+
+/// Handle `htest check`.
+///
+/// Resolves the selected pipelines the way `htest run` does: an ID is the
+/// folder `pipelines/<id>`, and `--all` is every folder with a test.toml.
+/// Every target is resolved and parsed before any command runs, so a usage
+/// error never leaves a half-printed report.
+async fn run_check(examples_dir: &Path, ids: &[String], all: bool, json: bool) -> ExitCode {
+    let targets = if all {
+        runner::discover_pipelines(examples_dir)
+    } else {
+        ids.iter()
+            .map(|id| (id.clone(), examples_dir.join("pipelines").join(id)))
+            .collect()
+    };
+
+    let mut loaded: Vec<(String, PathBuf, Vec<config::Requirement>)> = Vec::new();
+    for (id, dir) in targets {
+        match load_requirements(&id, &dir) {
+            Ok(requirements) => loaded.push((id, dir, requirements)),
+            Err(e) => {
+                eprintln!("{} {}", "error:".red().bold(), e);
+                return ExitCode::from(USAGE_ERROR);
+            }
+        }
+    }
+
+    let mut reports = Vec::new();
+    for (id, dir, requirements) in &loaded {
+        reports.push(prereq::check_pipeline(id, dir, requirements, prereq::DEFAULT_TIMEOUT).await);
+    }
+
+    if json {
+        let rendered = prereq::reports_json(&reports).and_then(|v| serde_json::to_string_pretty(&v));
+        match rendered {
+            Ok(s) => println!("{}", s),
+            Err(e) => {
+                eprintln!("{} failed to serialize JSON: {}", "error:".red().bold(), e);
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        prereq::print_reports(&reports);
+    }
+
+    if reports.iter().all(|r| r.ok) { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// Read and parse one pipeline's test.toml and return its requirements.
+fn load_requirements(id: &str, dir: &Path) -> Result<Vec<config::Requirement>, String> {
+    let test_toml = dir.join("test.toml");
+    if !test_toml.is_file() {
+        return Err(format!(
+            "pipeline '{}' has no test.toml at {}",
+            id,
+            test_toml.display()
+        ));
+    }
+    let raw = std::fs::read_to_string(&test_toml)
+        .map_err(|e| format!("could not read {}: {}", test_toml.display(), e))?;
+    let cfg: config::TestConfig = toml::from_str(&raw)
+        .map_err(|e| format!("failed to parse test.toml for '{}': {}", id, e))?;
+    Ok(cfg.requires)
+}
+
 /// Build the JSON object emitted for a single pipeline in `htest list --json`.
 ///
 /// Exposed as a pure helper so the on-disk stable schema (`id`, `skipped`,
@@ -251,6 +347,35 @@ mod tests {
     #[test]
     fn strict_and_no_strict_conflict() {
         assert!(parsed_no_strict(&["htest", "run", "--all", "--strict", "--no-strict"]).is_err());
+    }
+
+    #[test]
+    fn check_accepts_several_ids_and_json() {
+        let cli = Cli::try_parse_from(["htest", "check", "dicomweb", "basic-echo", "--json"]).unwrap();
+        match cli.command {
+            Commands::Check { ids, all, json } => {
+                assert_eq!(ids, vec!["dicomweb", "basic-echo"]);
+                assert!(!all);
+                assert!(json);
+            }
+            _ => panic!("expected the check subcommand"),
+        }
+    }
+
+    #[test]
+    fn check_requires_ids_or_all_but_not_both() {
+        assert!(Cli::try_parse_from(["htest", "check", "--all"]).is_ok());
+        let none = Cli::try_parse_from(["htest", "check"]).err().expect("needs a selector");
+        assert_eq!(none.exit_code(), 2);
+        let both = Cli::try_parse_from(["htest", "check", "x", "--all"]).err().expect("conflict");
+        assert_eq!(both.exit_code(), 2);
+    }
+
+    #[test]
+    fn load_requirements_rejects_missing_test_toml() {
+        let dir = std::env::temp_dir().join(format!("htest-main-{}", uuid::Uuid::new_v4()));
+        let err = load_requirements("nope", &dir).unwrap_err();
+        assert!(err.contains("has no test.toml"), "got: {}", err);
     }
 
     #[test]

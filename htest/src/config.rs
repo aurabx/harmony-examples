@@ -17,6 +17,12 @@ pub struct TestConfig {
     /// example cannot be tested.
     pub skip: Option<SkipConfig>,
 
+    /// Prerequisites checked before anything starts. Each one is a command
+    /// that must exit 0, such as `python3 -c "import pydicom"`. `htest check`
+    /// reports them, and `htest run` refuses to run when any fails.
+    #[serde(default)]
+    pub requires: Vec<Requirement>,
+
     /// Harmony process configuration.
     pub harmony: HarmonyConfig,
 
@@ -64,6 +70,43 @@ impl TryFrom<SkipConfigRaw> for SkipConfig {
             );
         }
         Ok(SkipConfig { reason })
+    }
+}
+
+/// One `[[requires]]` entry: a command that must exit 0 for the pipeline to
+/// be runnable.
+///
+/// The command runs without a shell, from the pipeline folder. An empty
+/// `command` is rejected at parse time, because it could never pass or fail
+/// meaningfully.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(try_from = "RequirementRaw")]
+pub struct Requirement {
+    /// argv[0], argv[1], ...
+    pub command: Vec<String>,
+    /// Shown when the command fails, such as how to install the tool.
+    pub message: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RequirementRaw {
+    command: Vec<String>,
+    message: Option<String>,
+}
+
+impl TryFrom<RequirementRaw> for Requirement {
+    type Error = String;
+
+    fn try_from(raw: RequirementRaw) -> Result<Self, Self::Error> {
+        let has_program = matches!(raw.command.first(), Some(program) if !program.trim().is_empty());
+        if !has_program {
+            return Err("[[requires]] needs a non-empty `command`, such as [\"python3\", \"-c\", \"import pydicom\"]".to_string());
+        }
+        Ok(Requirement {
+            command: raw.command,
+            message: raw.message.unwrap_or_default(),
+        })
     }
 }
 
@@ -738,5 +781,53 @@ name = "empty"
 "#;
         let err = parse(src).expect_err("service with no kind must fail parsing");
         assert!(err.to_string().contains("must specify exactly one"));
+    }
+
+    const HARMONY: &str = r#"
+[harmony]
+[harmony.readiness]
+tcp = "127.0.0.1:1"
+"#;
+
+    #[test]
+    fn parses_requires_tables() {
+        let src = format!(
+            r#"
+[[requires]]
+command = ["python3", "-c", "import pydicom"]
+message = "pydicom is not installed. Run: pip install pydicom"
+
+[[requires]]
+command = ["storescu", "--version"]
+{}"#,
+            HARMONY
+        );
+        let cfg = parse(&src).expect("requires should parse");
+        assert_eq!(cfg.requires.len(), 2);
+        assert_eq!(cfg.requires[0].command, vec!["python3", "-c", "import pydicom"]);
+        assert_eq!(cfg.requires[0].message, "pydicom is not installed. Run: pip install pydicom");
+        assert_eq!(cfg.requires[1].command, vec!["storescu", "--version"]);
+        assert_eq!(cfg.requires[1].message, "");
+    }
+
+    #[test]
+    fn requires_defaults_to_empty() {
+        let cfg = parse(HARMONY).expect("config without requires should parse");
+        assert!(cfg.requires.is_empty());
+    }
+
+    #[test]
+    fn rejects_requires_with_empty_command() {
+        for command in ["[]", r#"[""]"#] {
+            let src = format!("[[requires]]\ncommand = {}\n{}", command, HARMONY);
+            let err = parse(&src).expect_err("empty command must fail parsing");
+            assert!(err.to_string().contains("non-empty `command`"), "got: {}", err);
+        }
+    }
+
+    #[test]
+    fn rejects_requires_with_unknown_field() {
+        let src = format!("[[requires]]\ncommand = [\"true\"]\nmesage = \"typo\"\n{}", HARMONY);
+        assert!(parse(&src).is_err());
     }
 }

@@ -58,6 +58,16 @@ curl http://127.0.0.1:13400/echo
 
 Each pipeline under `pipelines/*` has its own `README.md` with example-specific commands and endpoints; prefer those per-pipeline docs when making changes or debugging.
 
+### htest prerequisites
+
+A pipeline's `test.toml` can declare `[[requires]]` commands, such as `python3 -c "import pydicom"`. `htest run` refuses to start a pipeline whose prerequisites fail. Check them without running anything:
+
+```bash path=null start=null
+htest --examples-dir . check --all
+```
+
+See `htest/README.md` for the table format, exit codes and the `--json` contract.
+
 ### Mesh networking test
 
 The two-node mesh test lives in `pipelines/data-mesh`. htest starts both Harmony nodes and the Python backend from `pipelines/data-mesh/test.toml`. No Docker is needed.
