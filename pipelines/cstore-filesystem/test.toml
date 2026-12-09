@@ -1,5 +1,9 @@
 title = "C-STORE to Filesystem"
 
+[[requires]]
+command = ["python3", "-c", "import pydicom"]
+message = "pydicom is not installed. Run: pip install pydicom"
+
 [harmony]
 config = "config.toml"
 

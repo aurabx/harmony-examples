@@ -1,5 +1,9 @@
 title = "Streaming DICOM bridge (find/get/store)"
 
+[[requires]]
+command = ["python3", "-c", "import pydicom"]
+message = "pydicom is not installed. Run: pip install pydicom"
+
 # Two Harmony instances bridge a DICOM client to an Orthanc container:
 #
 #   client --C-FIND-->  Harmony A --HTTP /find-->  Harmony B --C-FIND-->  Orthanc
