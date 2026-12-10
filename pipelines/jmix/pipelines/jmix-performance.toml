@@ -121,3 +121,6 @@ aet = "ORTHANC"              # Remote AE (Orthanc)
 local_aet = "HARMONY_SCU"    # Our AE title
 incoming_store_port = 11612  # Port Orthanc will push C-STORE to
 persistent_store_scp = true  # keep a persistent C-STORE SCP listening
+# Run only C-GET, which jmix_builder uses to fetch the study. Without this,
+# a client could pick another operation with the x-dimse-op header.
+allowed_operations = ["get"]

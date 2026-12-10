@@ -43,6 +43,9 @@ target_ref = "orthanc"
 [backends.dicom_backend.options]
 aet = "ORTHANC" # AET is specific to this backend's view of the target
 local_aet = "HARMONY_SCU"
+# Run only C-FIND. A FHIR PUT, PATCH or DELETE has no DIMSE operation, so
+# without this the client could pick one with the x-dimse-op header.
+allowed_operations = ["find"]
 
 # Mock backend for testing
 #[backends.dicom_backend]
