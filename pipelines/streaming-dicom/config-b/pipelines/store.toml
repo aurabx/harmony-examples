@@ -10,7 +10,12 @@ description = "HTTP POST /store (DICOM Part 10 body) -> C-STORE the instance to 
 networks = ["http_network"]
 endpoints = ["store_endpoint"]
 backends = ["orthanc_store"]
-middleware = []
+middleware = ["bridge_auth"]
+
+# Rejects any request without the bridge credential with HTTP 401.
+[middleware.bridge_auth]
+type = "basic_auth"
+authentication = "harmony_bridge"
 
 [endpoints.store_endpoint]
 service = "http_streaming"

@@ -273,7 +273,7 @@
   "streaming-dicom": {
     "name": "Streaming DICOM Bridge",
     "shortDescription": "Retrieve DICOM through two Harmony proxies over NDJSON",
-    "description": "A DICOM client sends C-GET to Harmony A. Harmony A forwards the query over HTTP to Harmony B. Harmony B retrieves the study from a PACS and streams each instance back as NDJSON, and Harmony A returns the instances to the client.",
+    "description": "A DICOM client sends C-GET to Harmony A. Harmony A forwards the query over HTTP to Harmony B. Harmony B retrieves the study from a PACS and streams each instance back as NDJSON, and Harmony A returns the instances to the client. Harmony B accepts only requests that carry the bridge's basic auth credential.",
     "tags": [
       "Healthcare",
       "DICOM",

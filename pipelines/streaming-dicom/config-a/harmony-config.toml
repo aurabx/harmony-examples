@@ -22,6 +22,17 @@ log_to_file = false
 [runbeam]
 enabled = false
 
+# Shared credential for the Harmony A -> Harmony B bridge. Harmony A's backends
+# send it, and Harmony B's bridge_auth middleware checks it. Both configs must
+# hold the same values. These are example values for a local test only.
+[authentications.harmony_bridge]
+id = "harmony_bridge"
+method = "basic"
+
+[authentications.harmony_bridge.options]
+username = "harmony-a"
+password = "example-bridge-password"
+
 [management]
 enabled = true
 base_path = "admin"

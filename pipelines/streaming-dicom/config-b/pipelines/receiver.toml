@@ -12,7 +12,12 @@ description = "HTTP POST /get (NDJSON stream) -> C-GET to Orthanc -> NDJSON stre
 networks = ["http_network"]
 endpoints = ["get_endpoint"]
 backends = ["orthanc_get"]
-middleware = []
+middleware = ["bridge_auth"]
+
+# Rejects any request without the bridge credential with HTTP 401.
+[middleware.bridge_auth]
+type = "basic_auth"
+authentication = "harmony_bridge"
 
 [endpoints.get_endpoint]
 service = "http_streaming"

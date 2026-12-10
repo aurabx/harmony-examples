@@ -9,7 +9,12 @@ description = "HTTP POST /find -> C-FIND to Orthanc -> HTTP response back to Har
 networks = ["http_network"]
 endpoints = ["find_endpoint"]
 backends = ["orthanc_find"]
-middleware = []
+middleware = ["bridge_auth"]
+
+# Rejects any request without the bridge credential with HTTP 401.
+[middleware.bridge_auth]
+type = "basic_auth"
+authentication = "harmony_bridge"
 
 [endpoints.find_endpoint]
 service = "http"
