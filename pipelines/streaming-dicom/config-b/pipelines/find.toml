@@ -31,3 +31,6 @@ host = "127.0.0.1"
 port = 18043
 local_aet = "HARMONY_B"
 use_tls = false
+# Run only C-FIND. Without this, any client could pick another operation
+# with the x-dimse-op header.
+allowed_operations = ["find"]

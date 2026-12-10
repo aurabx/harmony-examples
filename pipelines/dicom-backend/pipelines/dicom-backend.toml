@@ -34,3 +34,6 @@ local_aet = "HARMONY_SCU"
 incoming_store_port = 11212
 persistent_store_scp = true
 use_tls = false
+# Run only the operations this example serves at /echo, /find and /get.
+# Without this, a client could also run C-MOVE or C-STORE.
+allowed_operations = ["echo", "find", "get"]

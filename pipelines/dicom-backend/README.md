@@ -74,6 +74,8 @@ docker run -p 4242:4242 -p 8042:8042 --name orthanc \
 
 The `dicom_scu` backend takes the DIMSE operation from the last segment of the request path: `/echo`, `/find` or `/get`. It takes the query keys from a DICOM JSON identifier in the request body.
 
+The backend sets `allowed_operations = ["echo", "find", "get"]`. A request for any other operation, such as `/move`, `/store` or an `x-dimse-op: store` header, gets 403 Forbidden. Without the option, any client could run any operation against the PACS.
+
 **C-ECHO (connectivity):**
 ```bash
 curl http://127.0.0.1:11285/echo
