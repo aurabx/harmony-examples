@@ -21,6 +21,10 @@ HARMONY_A_AET=HARMONY_A
 # This must match config-b/harmony-config.toml.
 HARMONY_B_HTTP_BASE=http://127.0.0.1:18020
 
+# user:password for Harmony B's bridge_auth middleware. This must match
+# [authentications.harmony_bridge] in both config-a and config-b.
+HARMONY_B_CREDENTIAL="harmony-a:example-bridge-password"
+
 CALLING_AET=TEST_SCU
 STUDY_DIR="${STUDY_DIR:-$PIPELINE_DIR/../../samples/dicom/study_1}"
 

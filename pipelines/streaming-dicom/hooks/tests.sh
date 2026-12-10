@@ -6,13 +6,16 @@
 # 2. Baseline: C-GET the study directly from Orthanc, verify byte-level.
 # 3. C-FIND through Harmony A (informational — DIMSE status is reported).
 # 4. C-GET the study through Harmony A and verify byte-level.
-# 5. POST a file path to Harmony B's /store and assert it is rejected and
+# 5. POST /find, /get and /store to Harmony B without the bridge credential,
+#    and with a wrong password. Assert each gets 401 and nothing reaches
+#    Orthanc.
+# 6. POST a file path to Harmony B's /store and assert it is rejected and
 #    nothing reaches Orthanc. Then POST the same file's bytes and assert it
 #    is stored.
-# 6. C-STORE the study through Harmony A, assert Orthanc's instance count
+# 7. C-STORE the study through Harmony A, assert Orthanc's instance count
 #    grew by the expected amount, then fetch the stored files from Orthanc
 #    and verify them byte-level against the source.
-# 7. Stop Orthanc, C-STORE one instance through Harmony A and assert the
+# 8. Stop Orthanc, C-STORE one instance through Harmony A and assert the
 #    sender is told the store failed. This step is last because Orthanc stays
 #    stopped.
 #
@@ -153,13 +156,49 @@ echo "== Empty Orthanc"
 empty_orthanc
 
 # ---------------------------------------------------------------------------
-# 5. Harmony B must not read a file that a request names (AURA-2408)
+# 5. Harmony B refuses a request without the bridge credential (AURA-2756)
+# ---------------------------------------------------------------------------
+# Each request is one Harmony B would act on if it carried the credential.
+# A wrong password must be refused the same way as no credential.
+echo "== POST to Harmony B without the bridge credential"
+unauth_file=$(first_study_file)
+for unauth_case in "find:" "get:" "store:" "store:harmony-a:wrong-password"; do
+    unauth_path=${unauth_case%%:*}
+    unauth_cred=${unauth_case#*:}
+    unauth_args=()
+    unauth_label="no credential"
+    if [[ -n "$unauth_cred" ]]; then
+        unauth_args=(-u "$unauth_cred")
+        unauth_label="a wrong password"
+    fi
+    unauth_status=$(curl -s -o "$TMP_DIR/unauth-$unauth_path.log" -w '%{http_code}' \
+        ${unauth_args[@]+"${unauth_args[@]}"} \
+        -X POST "$HARMONY_B_HTTP_BASE/$unauth_path" \
+        -H 'content-type: application/dicom' -H "x-dimse-op: $unauth_path" \
+        --data-binary "@$unauth_file")
+    if [[ "$unauth_status" == "401" ]]; then
+        pass "Harmony B answers 401 to /$unauth_path with $unauth_label"
+    else
+        report_fail "Harmony B answered $unauth_status to /$unauth_path with $unauth_label, expected 401 (see tmp/unauth-$unauth_path.log)"
+    fi
+done
+sleep 1
+after_unauth=$(orthanc_count "$ORTHANC_HTTP_BASE")
+if [[ "$after_unauth" -ne "$pre_store" ]]; then
+    report_fail "Orthanc holds $after_unauth instances after requests without the bridge credential, expected $pre_store"
+else
+    pass "No instance reaches Orthanc without the bridge credential"
+fi
+
+# ---------------------------------------------------------------------------
+# 6. Harmony B must not read a file that a request names (AURA-2408)
 # ---------------------------------------------------------------------------
 # The path is a valid instance that Harmony B can read. If Harmony B opened
 # it, the request would succeed and the instance would appear in Orthanc.
 echo "== POST a file path to Harmony B /store"
 named_file=$(cd "$(dirname "$(first_study_file)")" && pwd)/$(basename "$(first_study_file)")
 path_status=$(curl -s -o "$TMP_DIR/store-path.log" -w '%{http_code}' \
+    -u "$HARMONY_B_CREDENTIAL" \
     -X POST "$HARMONY_B_HTTP_BASE/store" \
     -H 'content-type: application/json' -H 'x-dimse-op: store' \
     --data "$(jq -n --arg file "$named_file" '{file: $file}')")
@@ -179,6 +218,7 @@ fi
 # request above was refused for naming a path and not because /store is down.
 echo "== POST the file's bytes to Harmony B /store"
 bytes_status=$(curl -s -o "$TMP_DIR/store-bytes.log" -w '%{http_code}' \
+    -u "$HARMONY_B_CREDENTIAL" \
     -X POST "$HARMONY_B_HTTP_BASE/store" \
     -H 'content-type: application/dicom' -H 'x-dimse-op: store' \
     --data-binary "@$named_file")
@@ -193,7 +233,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 6. C-STORE through Harmony A
+# 7. C-STORE through Harmony A
 # ---------------------------------------------------------------------------
 # The control above left one instance of the study in Orthanc. Remove it so
 # the count below covers every instance sent through Harmony A.
@@ -221,7 +261,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 7. A store the PACS cannot take must fail at the sender (AURA-2467)
+# 8. A store the PACS cannot take must fail at the sender (AURA-2467)
 # ---------------------------------------------------------------------------
 # A modality deletes its copy of an image once the store is acknowledged, so
 # Harmony A must not answer Success when Harmony B could not store it.

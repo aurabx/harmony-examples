@@ -33,6 +33,8 @@ type = "dicom_to_http"
 
 [backends.harmony_b_get]
 service = "http_streaming_backend"
+# Sends the bridge credential that Harmony B checks.
+authentication = "harmony_bridge"
 
 [backends.harmony_b_get.options]
 base_url = "http://127.0.0.1:18020"
