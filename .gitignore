@@ -36,3 +36,6 @@ tmp
 /.mcp.json
 /opencode.json
 /test_upload.txt
+/pipelines/ucp-checkout/__pycache__
+/.cursor
+/.automatic.json
